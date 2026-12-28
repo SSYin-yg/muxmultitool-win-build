@@ -83,6 +83,9 @@ jobs:
           cp .zh-assets/zh-CN.json web/locales/zh-CN.json
           sed -i 's/locale: "en"/locale: "zh-CN"/' web/src/main.ts
           grep -n 'locale:' web/src/main.ts
+      - name: Suppress ffmpeg console windows
+        shell: bash
+        run: git apply --ignore-whitespace .zh-assets/runner-no-window.patch
       - name: Install pinned Rust toolchain
         shell: bash
         run: rustup toolchain install && rustup show active-toolchain
