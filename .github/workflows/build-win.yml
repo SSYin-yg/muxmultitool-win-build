@@ -2,8 +2,6 @@ name: Build MuxMultiTool Windows x64 exe
 
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
 
 permissions:
   contents: write
