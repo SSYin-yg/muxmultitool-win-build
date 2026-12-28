@@ -65,6 +65,9 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           name: generated-rpc-code
+      - name: Patch opener capability for pinned Tauri alpha
+        shell: bash
+        run: sed -i 's/opener:allow-reveal-item-in-dir/opener:allow-reveal-items-in-dir/g' crates/desktop/capabilities/main.json
       - name: Install pinned Rust toolchain
         shell: bash
         run: rustup toolchain install && rustup show active-toolchain
