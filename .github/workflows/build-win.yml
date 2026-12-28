@@ -84,6 +84,12 @@ jobs:
       - name: Suppress ffmpeg console windows
         shell: bash
         run: git apply --ignore-whitespace .zh-assets/runner-no-window.patch
+      - name: Allow desktop exports without media roots
+        shell: bash
+        run: git apply --ignore-whitespace .zh-assets/desktop-media-roots.patch
+      - name: Fix duplicate root scrollbar
+        shell: bash
+        run: git apply --ignore-whitespace .zh-assets/root-scrollbar.patch
       - name: Install pinned Rust toolchain
         shell: bash
         run: rustup toolchain install && rustup show active-toolchain
