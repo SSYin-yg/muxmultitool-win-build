@@ -1,0 +1,29 @@
+diff --git a/web/src/core/components/ShellLayout.vue b/web/src/core/components/ShellLayout.vue
+index a17daa8..6700f5d 100644
+--- a/web/src/core/components/ShellLayout.vue
++++ b/web/src/core/components/ShellLayout.vue
+@@ -11,7 +11,7 @@ useTitle(computed(() => (current.value ? `${pageTitle.value} · ${t("app.name")}
+ 
+ <template>
+ 	<RekaTooltipProvider :delay-duration="300">
+-		<div class="grid h-screen grid-cols-[auto_1fr] grid-rows-[auto_1fr_auto] bg-surface text-text">
++		<div class="grid h-dvh grid-cols-[auto_1fr] grid-rows-[auto_1fr_auto] bg-surface text-text">
+ 			<h1 class="sr-only">{{ t("app.name") }}</h1>
+ 			<ShellTopBar class="col-span-2" :title="pageTitle" />
+ 			<ShellNavRail :current="current" />
+diff --git a/web/src/core/themes/base.css b/web/src/core/themes/base.css
+index 0186383..e95910b 100644
+--- a/web/src/core/themes/base.css
++++ b/web/src/core/themes/base.css
+@@ -43,6 +43,11 @@
+ 	--color-overlay: var(--mmt-overlay);
+ }
+ 
++html, body, #app {
++	height: 100%;
++	overflow: hidden;
++}
++
+ body {
+ 	font-family: var(--font-sans);
+ 	background: var(--color-surface);
