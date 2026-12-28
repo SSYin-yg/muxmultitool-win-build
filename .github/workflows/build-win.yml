@@ -5,6 +5,9 @@ on:
   push:
     branches: [main]
 
+permissions:
+  contents: write
+
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
@@ -91,6 +94,12 @@ jobs:
         env:
           TAURI_APP_PATH: ../crates/desktop
           TAURI_FRONTEND_PATH: .
+      - name: Upload installer artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: muxmultitool-win-x64-setup
+          path: target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe
+          if-no-files-found: error
       - name: Publish installer to Release
         uses: softprops/action-gh-release@v2
         with:
