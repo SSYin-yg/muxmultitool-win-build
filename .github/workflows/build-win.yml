@@ -68,9 +68,21 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           name: generated-rpc-code
+      - name: Checkout Chinese locale assets
+        uses: actions/checkout@v7
+        with:
+          repository: SSYin-yg/muxmultitool-win-build
+          ref: main
+          path: .zh-assets
       - name: Patch opener capability for pinned Tauri alpha
         shell: bash
         run: sed -i 's/opener:allow-reveal-item-in-dir/opener:allow-reveal-items-in-dir/g' crates/desktop/capabilities/main.json
+      - name: Install Chinese locale and set default language
+        shell: bash
+        run: |
+          cp .zh-assets/zh-CN.json web/locales/zh-CN.json
+          sed -i 's/locale: "en"/locale: "zh-CN"/' web/src/main.ts
+          grep -n 'locale:' web/src/main.ts
       - name: Install pinned Rust toolchain
         shell: bash
         run: rustup toolchain install && rustup show active-toolchain
@@ -97,15 +109,15 @@ jobs:
       - name: Upload installer artifact
         uses: actions/upload-artifact@v7
         with:
-          name: muxmultitool-win-x64-setup
+          name: muxmultitool-win-x64-zh-setup
           path: target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe
           if-no-files-found: error
       - name: Publish installer to Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: muxmultitool-win-x64
-          name: MuxMultiTool Windows x64
-          body: Unofficial Windows x64 NSIS installer built from Jogai/MuxMultiTool master. Unsigned, SmartScreen warning expected.
+          tag_name: muxmultitool-win-x64-zh
+          name: MuxMultiTool Windows x64 中文版
+          body: 基于 Jogai/MuxMultiTool master 构建的 Windows x64 简体中文安装包（未签名，SmartScreen 会提示未知发布者）。
           files: target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe
           make_latest: true
         env:
