@@ -1,0 +1,17 @@
+diff --git a/crates/server/src/jobs.rs b/crates/server/src/jobs.rs
+index 226e401..e83a93a 100644
+--- a/crates/server/src/jobs.rs
++++ b/crates/server/src/jobs.rs
+@@ -285,6 +285,12 @@ impl Jobs {
+ 		canonical: &Path,
+ 		what: &str,
+ 	) -> Result<(), ConnectError> {
++		// Desktop mode trusts absolute paths from native dialogs (see
++		// MediaRoots::accepts_paths); requiring media roots there would block
++		// every export when the user opens a file outside a configured root.
++		if self.state.files.accepts_paths() {
++			return Ok(());
++		}
+ 		if self.state.media_roots.is_empty() {
+ 			return Err(ConnectError::failed_precondition(
+ 				"no media roots are configured; start the server with --media-root",
