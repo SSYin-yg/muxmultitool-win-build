@@ -1,0 +1,1067 @@
+{
+	"app": {
+		"name": "MuxMultiTool",
+		"tagline": "可自托管的 ffmpeg 图形界面，支持无损剪切、重封装与流选择。"
+	},
+	"nav": {
+		"label": "主导航",
+		"files": "文件",
+		"streams": "流处理",
+		"combine": "合成",
+		"cut": "切片",
+		"merge": "合并",
+		"crop": "裁边",
+		"images": "图像",
+		"batch": "批处理",
+		"presets": "预设",
+		"jobs": "任务",
+		"settings": "设置"
+	},
+	"topBar": {
+		"breadcrumb": "当前页面",
+		"jobs": {
+			"idle": "无任务",
+			"active": "{running} 运行中 · {queued} 排队中",
+			"open": "打开任务队列"
+		},
+		"theme": {
+			"toDark": "切换到深色主题",
+			"toLight": "切换到浅色主题",
+			"noToggle": "{family} 只有一种样式；可在设置中切换其他主题系列"
+		}
+	},
+	"dialogs": {
+		"close": "关闭"
+	},
+	"statusBar": {
+		"backend": {
+			"loading": "正在连接后端…",
+			"ok": "后端 {version}",
+			"error": "无法连接后端"
+		},
+		"ffmpeg": {
+			"loading": "正在检测 ffmpeg…",
+			"ok": "ffmpeg {version}",
+			"missing": "ffmpeg 不可用"
+		},
+		"mode": {
+			"container": "容器模式",
+			"desktop": "桌面模式"
+		}
+	},
+	"errors": {
+		"title": "出现了问题",
+		"rawOutput": "ffmpeg 原始输出",
+		"showRaw": "显示 ffmpeg 原始输出",
+		"hideRaw": "隐藏 ffmpeg 原始输出",
+		"codes": {
+			"unknown": "意外错误",
+			"canceled": "已取消",
+			"invalid_argument": "输入无效",
+			"deadline_exceeded": "后端处理超时",
+			"not_found": "未找到",
+			"already_exists": "已存在",
+			"permission_denied": "无权限",
+			"resource_exhausted": "资源不足",
+			"failed_precondition": "当前状态下无法执行",
+			"aborted": "已中止",
+			"out_of_range": "超出范围",
+			"unimplemented": "此版本不支持",
+			"internal": "后端发生内部错误",
+			"unavailable": "无法连接后端",
+			"data_loss": "数据丢失",
+			"unauthenticated": "未登录"
+		}
+	},
+	"jobs": {
+		"title": "任务",
+		"summary": "{running} 运行中 · {queued} 排队中 · {finished} 已完成",
+		"empty": "暂无任务。所有会写出文件的操作都会显示在这里，包含进度与日志。",
+		"none": "—",
+		"connection": {
+			"connecting": "正在连接任务队列…",
+			"reconnecting": "与任务队列的连接已断开，正在重连…",
+			"retry": "立即重试"
+		},
+		"columns": {
+			"status": "状态",
+			"job": "任务",
+			"progress": "进度",
+			"speed": "速度",
+			"eta": "剩余时间",
+			"actions": "操作"
+		},
+		"state": {
+			"unspecified": "未知",
+			"queued": "排队中",
+			"running": "运行中",
+			"succeeded": "已完成",
+			"failed": "失败",
+			"cancelled": "已取消"
+		},
+		"written": "已写入 {time}",
+		"took": "耗时 {time}",
+		"actions": {
+			"cancel": "取消",
+			"cancelJob": "取消 {name}",
+			"showError": "查看错误",
+			"details": "详情",
+			"close": "关闭任务详情",
+			"copyCommand": "复制命令",
+			"copyLog": "复制日志",
+			"copied": "已复制"
+		},
+		"detail": {
+			"progress": "进度",
+			"eta": "剩余时间",
+			"speed": "速度",
+			"fps": "帧/秒",
+			"written": "已写入",
+			"elapsed": "已耗时",
+			"tabs": {
+				"error": "错误",
+				"log": "日志",
+				"command": "命令"
+			},
+			"rawOutput": "ffmpeg 原始输出",
+			"noRawOutput": "ffmpeg 停止前没有输出任何内容。",
+			"logEmpty": "ffmpeg 还没有输出任何内容。",
+			"log": "ffmpeg 日志",
+			"command": "该任务实际执行的命令",
+			"argv": "按独立参数显示",
+			"commandPending": "命令将随任务详情一同返回。"
+		},
+		"cancelDialog": {
+			"title": "取消此任务？",
+			"running": "{name} 正在运行。ffmpeg 将立即停止，已写入的部分会保留在磁盘上。",
+			"queued": "{name} 正在队列中等待，将被移除。",
+			"keep": "保留任务",
+			"confirm": "取消任务"
+		}
+	},
+	"filePicker": {
+		"title": "选择文件",
+		"titleSingle": "选择文件",
+		"titleDirectory": "选择文件夹",
+		"description": "浏览媒体目录并选择要打开的文件。",
+		"descriptionDirectory": "浏览媒体目录并选择一个文件夹。",
+		"startIn": "起始位置：{path}",
+		"roots": "媒体根目录",
+		"up": "返回上一级",
+		"empty": "此处为空。",
+		"noMatches": "此处没有符合类型的文件（{extensions}）。",
+		"chosen": "已选 {n} 项",
+		"chooseFolder": "选择此文件夹",
+		"choose": "选择",
+		"cancel": "取消"
+	},
+	"pages": {
+		"files": {
+			"description": "浏览媒体目录、按通配符筛选文件，并查看每个流的报告。"
+		},
+		"streams": {
+			"description": "勾选要保留的流，按语言、编码或流 ID 应用过滤规则，并预览 ffmpeg 命令。"
+		},
+		"combine": {
+			"description": "从多个文件复制流，合成一个输出文件。"
+		},
+		"cut": {
+			"description": "播放器、带缩略图与波形的的时间线、片段管理，支持关键帧、普通与智能切片。",
+			"open": "打开文件…",
+			"empty": "打开文件即可开始编辑：上方是预览播放器，下方是带缩略图、波形、片段与关键帧的时间线，其后是片段列表和切片设置。"
+		},
+		"images": {
+			"description": "截图、封面图与 GIF。"
+		},
+		"crop": {
+			"description": "对 H.264 与 H.265 视频无损裁掉黑边，无需重新编码。",
+			"empty": "打开文件，或在「文件」页选中一个文件，以检测并裁除黑边。"
+		},
+		"settings": {
+			"description": "外观、帮助、此版本的版本与许可证，以及全部依赖清单。",
+			"family": "主题系列",
+			"variants": "{n} 种样式 | {n} 种样式",
+			"variant": "样式 · {family}",
+			"modeSingle": "单一样式",
+			"modeAuto": "自动：浅色 + 深色",
+			"light": "浅色",
+			"dark": "深色",
+			"markLight": "系统为浅色时使用 {variant}",
+			"markDark": "系统为深色时使用 {variant}",
+			"autoHint": "跟随操作系统：系统浅色时用 {light}，系统深色时用 {dark}。",
+			"sameVariantHint": "没有浅色样式的主题系列会在浅色和深色下使用同一样式。",
+			"saveError": "主题无法保存到服务端，仅保存在当前浏览器中。",
+			"tabs": {
+				"appearance": "外观",
+				"help": "帮助",
+				"about": "关于",
+				"sbom": "依赖清单"
+			},
+			"help": {
+				"intro": "按左侧导航栏顺序介绍各页面用途。除非页面明确说明，否则不会重新编码：流一律原样复制。",
+				"screens": {
+					"files": "浏览媒体目录，按文件名或通配符选择文件，查看逐个流的报告。",
+					"streams": "勾选保留或丢弃的流，按语言、编码或流 ID 应用规则，提取轨道为文件或重封装为其他容器。",
+					"combine": "从多个来源的流组成一个文件，例如把另一个文件的字幕加入当前文件，并可为每个来源设置时间偏移。",
+					"cut": "在时间线上标记一个文件的片段并无损导出，可分别导出或合并为一个文件。",
+					"merge": "在兼容性检查后，把编码相同的文件无损拼接为一个。",
+					"crop": "对 H.264 与 H.265 视频无损裁掉黑边，无需重编码；黑边会自动检测且可手动拖动。",
+					"images": "截取画面、设置封面图、从视频制作 GIF，或把 GIF 转为 MP4 / WebM。",
+					"batch": "对目录中符合通配符的所有文件执行同一项流操作，每个文件单独建一个任务，先试运行再执行。",
+					"presets": "保存流操作，可在「流处理」页应用于单个文件，或在「批处理」页应用于整个文件夹。",
+					"jobs": "所有写出文件的操作，含进度、ffmpeg 命令与日志。",
+					"settings": "外观、本帮助、此版本的版本与许可证，以及软件物料清单。"
+				},
+				"shortcuts": "带快捷键的页面会在键盘按钮后列出快捷键；在此类页面按 ? 也可打开同一列表。",
+				"command": "每个页面在执行前都会显示准确的 ffmpeg 命令，位于操作效果预览旁边，也可在「任务」页的任务详情「命令」标签中再次查看。",
+				"log": "任务的 ffmpeg 输出位于「任务」页详情的「日志」标签：点击任务名即可打开。"
+			},
+			"about": {
+				"title": "关于 MuxMultiTool",
+				"version": "版本",
+				"commit": "提交 {commit}",
+				"builtAt": "构建于 {time}",
+				"project": "项目",
+				"license": "许可证",
+				"ffmpegBuild": "{version} · GPL 构建",
+				"ffmpegUnavailable": "不可用",
+				"ffmpegError": "无法查询",
+				"ffmpegLoading": "检查中…",
+				"copy": "复制版本信息",
+				"copied": "已复制"
+			},
+			"sbom": {
+				"title": "软件物料清单",
+				"description": "此版本由哪些组件组成：编译进服务端的 Rust crate、本页直接或间接使用的 npm 包（运行与构建），以及所用 ffmpeg 构建，以 CycloneDX 文档呈现。",
+				"loading": "正在加载物料清单…",
+				"search": "按名称或许可证搜索",
+				"total": "{n} 个组件 | {n} 个组件",
+				"download": "下载（CycloneDX JSON）",
+				"noMatch": "没有匹配“{query}”的内容。",
+				"empty": "物料清单中没有组件。",
+				"matches": "{shown} / {total}",
+				"noLicense": "未声明",
+				"built": "记录于服务端构建时：{time}",
+				"phase": {
+					"runtime": {
+						"title": "运行时",
+						"description": "属于运行程序的一部分：编译进服务端、打包进本页或由服务端调用。"
+					},
+					"build": {
+						"title": "构建时",
+						"description": "仅在构建阶段使用：过程宏及其专属 crate，以及用于构建、检查和测试本页的 npm 包。它们不包含在最终程序中。"
+					}
+				},
+				"group": {
+					"application": "程序",
+					"cargo": "Rust crate",
+					"npm": "npm 包"
+				},
+				"columns": {
+					"name": "名称",
+					"version": "版本",
+					"license": "许可证"
+				}
+			}
+		}
+	},
+	"files": {
+		"title": "文件",
+		"roots": "媒体根目录",
+		"breadcrumb": "当前文件夹",
+		"tree": {
+			"label": "文件夹",
+			"empty": "无子文件夹",
+			"error": "无法列出 {name}",
+			"noRoots": "尚未配置媒体目录。请挂载目录并设置 MMT_MEDIA_ROOTS。"
+		},
+		"pattern": {
+			"label": "通配符",
+			"placeholder": "*.mkv",
+			"select": "选中匹配项",
+			"recursive": "包含子文件夹",
+			"hint": "通配符：* 任意字符序列，? 单个字符，[abc] 字符集合之一。多个模式用空格分隔。",
+			"none": "没有匹配 {patterns} 的文件。",
+			"added": "已添加 {n} 个文件（匹配 {matched} 个） | 已添加 {n} 个文件（匹配 {matched} 个）"
+		},
+		"open": "打开文件…",
+		"table": {
+			"caption": "{folder} · {files} 个文件 · 已选 {selected} 个 | {folder} · {files} 个文件 · 已选 {selected} 个",
+			"selectAll": "选中此文件夹中所有文件",
+			"select": "选中 {name}",
+			"name": "名称",
+			"container": "容器",
+			"duration": "时长",
+			"streams": "流数量",
+			"size": "大小",
+			"video": "视频",
+			"empty": "此文件夹中没有媒体文件。",
+			"loading": "正在列出文件夹…"
+		},
+		"report": {
+			"title": "流报告 · {n} 个文件 | 流报告 · {n} 个文件",
+			"empty": "在上方选择文件或使用通配符，即可在此查看它们的流。",
+			"loading": "探测中…",
+			"layout": "报告布局",
+			"grouped": "分组",
+			"flat": "平铺",
+			"measure": "测量精确大小",
+			"measureHint": "完整读取每个选中文件一次，累加各流的数据包大小。标有 ~ 的数值为估算。",
+			"measured": "大小为精确值",
+			"copy": "复制为文本",
+			"copied": "已复制",
+			"columns": {
+				"file": "文件 / #",
+				"index": "#",
+				"type": "类型",
+				"codec": "编码",
+				"language": "语言",
+				"title": "标题",
+				"size": "大小 (GB)",
+				"flags": "标志"
+			},
+			"streams": "{n} 条流 | {n} 条流",
+			"chapters": "{n} 个章节 | {n} 个章节",
+			"collapse": "隐藏 {name} 的流",
+			"expand": "显示 {name} 的流",
+			"failed": "无法探测",
+			"ffprobeOutput": "ffprobe 输出",
+			"showOutput": "显示 ffprobe 输出",
+			"hideOutput": "隐藏 ffprobe 输出",
+			"pending": "正在等待 {n} 个文件的报告… | 正在等待 {n} 个文件的报告…",
+			"selectStream": "查看 {name} 的第 {index} 条流详情",
+			"sizeMethod": {
+				"unspecified": "大小未知",
+				"packets": "精确：由数据包累加",
+				"tags": "来自容器统计标签",
+				"extradata": "精确：附件数据大小",
+				"estimated": "由码率估算"
+			}
+		},
+		"details": {
+			"title": "详情 · {name} #{index}",
+			"close": "关闭详情",
+			"loading": "正在询问 ffprobe…",
+			"fields": "ffprobe 字段",
+			"json": "原始 ffprobe JSON",
+			"showJson": "显示原始 ffprobe JSON",
+			"hideJson": "隐藏原始 ffprobe JSON",
+			"copyJson": "复制 JSON",
+			"copied": "已复制",
+			"empty": "点击报告中的某条流，即可查看 ffprobe 关于它的全部信息。",
+			"figures": {
+				"type": "类型",
+				"codec": "编码",
+				"profile": "档次",
+				"language": "语言",
+				"title": "标题",
+				"size": "大小",
+				"duration": "时长",
+				"bitRate": "码率",
+				"video": "视频",
+				"audio": "音频",
+				"flags": "标志"
+			}
+		},
+		"actions": {
+			"with": "已选 {n} 个文件：",
+			"none": "未选择任何文件",
+			"streams": "流处理…",
+			"combine": "合成…",
+			"merge": "合并…",
+			"batch": "批处理…",
+			"clear": "清除选择"
+		}
+	},
+	"merge": {
+		"description": "兼容性检查后，无损拼接编码相同的文件，无需重新编码。",
+		"needTwo": "请至少选择两个文件来合并。",
+		"checking": "检查中…",
+		"resolve": "请先解决 {n} 个问题 | 请先解决 {n} 个问题",
+		"start": "合并",
+		"submitted": "合并已加入队列：{name}。",
+		"viewJob": "在「任务」中查看进度",
+		"order": {
+			"title": "顺序",
+			"empty": "暂无文件。请在「文件」页选择，或在此处添加。",
+			"file": "文件",
+			"duration": "时长",
+			"layout": "流",
+			"actions": "操作",
+			"drag": "拖动调整顺序",
+			"up": "上移 {name}",
+			"down": "下移 {name}",
+			"remove": "移除 {name}",
+			"add": "添加文件…"
+		},
+		"check": {
+			"title": "兼容性检查",
+			"stream": "流",
+			"result": "结果",
+			"identical": "一致",
+			"missing": "（缺失）",
+			"leaveOut": "排除第 #{index} 条流",
+			"droppedNote": "有 {n} 条流被排除在合并之外，仍保持无损。 | 有 {n} 条流被排除在合并之外，仍保持无损。"
+		},
+		"output": {
+			"title": "输出",
+			"file": "输出文件",
+			"placeholder": "first-file-merged",
+			"hint": "完整路径，或与第一个文件同目录的文件名。留空则使用占位名称。目标文件必须尚不存在。",
+			"chapters": "为每个部分添加章节"
+		},
+		"command": {
+			"title": "将要执行的命令"
+		}
+	},
+	"images": {
+		"open": "打开文件…",
+		"empty": "打开文件，或在「文件」页选中一个文件，即可截图、设置封面或制作 GIF。",
+		"ffmpegUnavailable": "ffmpeg 不可用：{reason}",
+		"position": "位于 {time} 的画面",
+		"tabs": {
+			"snapshot": "截图",
+			"cover": "封面图",
+			"gif": "GIF"
+		},
+		"output": {
+			"label": "输出文件名",
+			"hint": "与输入文件同目录的文件名，或完整路径。目标文件必须尚不存在。",
+			"command": "将要执行的命令"
+		},
+		"job": {
+			"queued": "{name} 已加入队列。",
+			"running": "{name} 正在运行 {percent}",
+			"succeeded": "{name} 已完成。",
+			"failed": "{name} 失败。",
+			"cancelled": "{name} 已取消。",
+			"view": "在「任务」中查看",
+			"download": "下载",
+			"showInFolder": "在文件夹中显示",
+			"showFailed": "无法打开文件夹：{detail}"
+		},
+		"snapshot": {
+			"description": "从原文件解码播放头所在位置的原始分辨率画面。",
+			"preview": "位于 {time} 的画面",
+			"loading": "正在解码画面…",
+			"previewFailed": "此位置无法解码出画面。",
+			"savePng": "保存 PNG",
+			"saveJpeg": "保存 JPEG",
+			"setCover": "设为封面图…",
+			"noEncoder": "此 ffmpeg 构建无法写入 {format}",
+			"writes": "保存到源文件旁的 {png} 或 {jpg}。"
+		},
+		"cover": {
+			"description": "将播放头所在画面嵌入为文件封面，输出副本中保留所有流不变。",
+			"embedded": "已嵌入：{codec} · {size}",
+			"none": "尚未嵌入封面图。",
+			"replace": "从当前画面替换",
+			"set": "设为封面图",
+			"containers": "只有 MKV 和 MP4 输出可容纳封面图，由输出文件扩展名决定。"
+		},
+		"gif": {
+			"description": "根据所选范围制作 GIF。先设定限制，随后显示缩放与调色板选项，执行前会给出体积估算。",
+			"unsupported": "此 ffmpeg 构建无法制作 GIF：缺少 {missing}",
+			"range": "范围：{start} – {end}（{duration}）",
+			"rangeHint": "在播放器上按 I 和 O 设置范围；未设置时从开头开始，受最长时长限制。",
+			"limits": "限制",
+			"maxDuration": "最长时长",
+			"maxWidth": "最大宽度",
+			"fps": "帧率",
+			"maxSize": "最大文件大小",
+			"seconds": "{n} 秒",
+			"px": "{n} px",
+			"fpsValue": "{n} fps",
+			"mb": "{n} MB",
+			"estimate": "预计：{width}×{height} · {frames} 帧 · ≈ {size}",
+			"estimating": "估算中…",
+			"within": "符合所有限制 ✓",
+			"quality": "质量",
+			"small": "较小",
+			"balanced": "均衡",
+			"best": "最佳",
+			"loop": "无限循环",
+			"create": "生成 GIF",
+			"toVideo": "此文件是 GIF：请改为将其转换为无音频的视频。",
+			"format": "格式",
+			"mp4": "MP4（H.264）",
+			"webm": "WebM（VP9 或 VP8）",
+			"encoder": "使用 {encoder}",
+			"noEncoder": "此 ffmpeg 构建没有 {format} 编码器",
+			"convert": "转换"
+		},
+		"crop": {
+			"title": "裁边 · {codec} {width}×{height}",
+			"unsupported": "此文件无法无损裁边：{reason}",
+			"detect": "自动检测黑边",
+			"detecting": "正在扫描关键帧…",
+			"found": "检测到：上 {top}、下 {bottom}、左 {left}、右 {right}（已扫描 {frames} 帧）",
+			"detectHint": "选择一帧较亮的画面，便于自动检测识别真实边缘。",
+			"top": "上",
+			"bottom": "下",
+			"left": "左",
+			"right": "右",
+			"unitSame": "数值按 {n} px 对齐（{pixFmt}）",
+			"unit": "数值按横向 {x} px、纵向 {y} px 对齐（{pixFmt}）",
+			"result": "结果：{width}×{height}",
+			"from": "原尺寸 {width}×{height} · 宽高比 {aspect}",
+			"planning": "规划中…",
+			"nothing": "尚未设置裁边：可填写某一侧、在画面上拖动边缘，或使用自动检测。",
+			"limitations": "无损裁边：预期说明",
+			"start": "开始裁边",
+			"bar": "黑边 · {n} px",
+			"dragEdge": "拖动{edge}边缘",
+			"edgeValue": "{n} px"
+		}
+	},
+	"player": {
+		"starting": "正在启动预览…",
+		"mode": {
+			"unspecified": "预览",
+			"remux": "预览 · 复制流",
+			"transcodeAudio": "预览 · 转换音频",
+			"transcode": "预览 · H.264 代理"
+		},
+		"engine": {
+			"label": "{engine}",
+			"none": "此浏览器无法通过 MediaSource 解码 H.264/AAC，也没有内置 HLS 播放器，因此无法预览。在 Linux Firefox 上请安装系统 ffmpeg 库（libavcodec）；否则请换用其他浏览器。"
+		},
+		"fatal": "播放失败：{detail}。请重新打开文件以重启预览。",
+		"mute": "静音",
+		"unmute": "取消静音",
+		"transport": {
+			"group": "播放控制",
+			"play": "播放",
+			"pause": "暂停",
+			"previousFrame": "上一帧",
+			"nextFrame": "下一帧",
+			"previousKeyframe": "上一个关键帧",
+			"nextKeyframe": "下一个关键帧",
+			"noKeyframes": "此文件的关键帧位置尚不可知",
+			"seekBar": "播放位置",
+			"timecode": "当前时间码；输入 1:02:03.456 这样的时间并按回车可跳转",
+			"frame": "第 {n} 帧",
+			"fps": "{fps} fps"
+		},
+		"range": {
+			"setStart": "起点",
+			"setEnd": "终点",
+			"label": "{start} – {end}",
+			"none": "无范围",
+			"clear": "清除范围",
+			"playRange": "播放片段",
+			"loop": "循环"
+		},
+		"subtitles": {
+			"label": "字幕",
+			"off": "关闭字幕",
+			"track": "#{index} {language} · {codec}",
+			"image": "图像字幕，不显示",
+			"loading": "正在加载字幕…"
+		},
+		"shortcuts": {
+			"title": "键盘快捷键",
+			"open": "键盘快捷键",
+			"body": "固定快捷键；未聚焦文本输入框时生效。",
+			"actions": {
+				"togglePlay": "播放 / 暂停",
+				"frameBack": "上一帧",
+				"frameForward": "下一帧",
+				"keyframeBack": "上一个关键帧",
+				"keyframeForward": "下一个关键帧",
+				"seekBack": "后退 {seconds} 秒",
+				"seekForward": "前进 {seconds} 秒",
+				"seekStart": "跳到开头",
+				"seekEnd": "跳到结尾",
+				"setRangeStart": "设置范围起点",
+				"setRangeEnd": "设置范围终点",
+				"playRange": "播放所选范围",
+				"toggleLoop": "开关范围循环",
+				"toggleMute": "静音 / 取消静音",
+				"showShortcuts": "显示此列表"
+			}
+		}
+	},
+	"streams": {
+		"description": "勾选保留或丢弃的流，按语言、编码或流 ID 过滤，或将轨道提取为文件；流一律复制，绝不重编码。",
+		"empty": "暂无文件。请在「文件」页选择，或在此处添加。",
+		"extractNote": "提取会把每个勾选的流单独写成一个文件。此时不应用规则；取消勾选不需要的流即可。",
+		"action": {
+			"label": "操作",
+			"copy": "复制流",
+			"extract": "提取轨道"
+		},
+		"container": "目标容器：{container}",
+		"checking": "检查中…",
+		"resolve": "请先解决 {n} 个文件中的问题 | 请先解决 {n} 个文件中的问题",
+		"queue": "加入 {n} 个任务 | 加入 {n} 个任务",
+		"submitted": "已加入 {n} 个任务： | 已加入 {n} 个任务：",
+		"rules": {
+			"title": "规则",
+			"applyTo": "应用于 {n} 个文件 | 应用于全部 {n} 个文件",
+			"empty": "暂无规则：保留所有流。规则应用于所有文件，下方每个文件的勾选可单独覆盖。",
+			"videoOnlyNote": "仅视频：丢弃音频、字幕、附件和数据流，不应用规则。",
+			"add": "添加规则：",
+			"addButton": "添加",
+			"action": "动作",
+			"drop": "丢弃",
+			"keep": "保留",
+			"type": "流类型",
+			"anyType": "任意流",
+			"where": "条件为",
+			"match": "匹配依据",
+			"matches": {
+				"language": "语言",
+				"codec": "编码",
+				"streamIndex": "流 ID"
+			},
+			"value": "值",
+			"placeholder": {
+				"language": "eng",
+				"codec": "dts",
+				"streamIndex": "2"
+			},
+			"up": "上移规则",
+			"down": "下移规则",
+			"remove": "删除规则 {rule}",
+			"quick": "快捷：",
+			"quickChips": {
+				"videoOnly": "仅视频",
+				"englishAudio": "仅英语音频",
+				"dropFrench": "丢弃法语",
+				"dropDts": "丢弃 DTS"
+			},
+			"untagged": "无语言标签的流",
+			"untaggedKeep": "保留",
+			"untaggedDrop": "丢弃"
+		},
+		"table": {
+			"title": "{name} 的流",
+			"keep": "保留",
+			"why": "原因",
+			"file": "文件",
+			"keepStream": "保留第 #{index} 条流",
+			"tickedByHand": "手动勾选",
+			"untickedByHand": "手动取消",
+			"extracted": "已提取",
+			"result": "结果：保留 {kept} / {total} 条流",
+			"loading": "解析中…",
+			"reset": "按规则重置",
+			"resetAll": "全部勾选"
+		},
+		"files": {
+			"title": "逐个文件 | 逐个文件（{n}）",
+			"streams": "{kept} / {total} 条流",
+			"extractFiles": "{n} 个文件 | {n} 个文件",
+			"warnings": "{n} 条警告 | {n} 条警告",
+			"state": {
+				"loading": "检查中…",
+				"ready": "就绪",
+				"blocked": "已阻止",
+				"error": "失败"
+			},
+			"remove": "从选择中移除 {name}",
+			"add": "添加文件…"
+		},
+		"output": {
+			"title": "输出",
+			"container": "容器",
+			"folder": "输出文件夹",
+			"sameAsSource": "与源文件相同",
+			"folderHint": "媒体根目录内的绝对文件夹路径。留空则输出与输入同目录。",
+			"template": "文件名模板",
+			"templateHint": "{'{name}'} 为输入文件名（不含扩展名），{'{ext}'} 为容器扩展名；也支持 {'{lang}'}、{'{date}'}、{'{n}'} 和 {'{parent}'}。目标文件必须尚不存在。",
+			"extractNames": "提取的文件按输入名、流编号与编码命名，例如 clip.s1.audio.eng.aac；不会覆盖已有文件。"
+		},
+		"command": {
+			"title": "命令 · {name}",
+			"copy": "复制",
+			"copied": "已复制",
+			"none": "预览生成后将显示命令。"
+		},
+		"notices": {
+			"title": "加入队列前"
+		},
+		"shortcuts": {
+			"title": "键盘快捷键",
+			"open": "键盘快捷键",
+			"body": "固定快捷键；未聚焦文本输入框时生效。",
+			"actions": {
+				"toggleStream": "勾选 / 取消当前文件的第 #0 – #9 条流",
+				"previousFile": "上一个文件",
+				"nextFile": "下一个文件",
+				"toggleVideoOnly": "开关「仅视频」",
+				"toggleExtract": "在复制与提取之间切换",
+				"resetTicks": "将当前文件的勾选重置为规则结果",
+				"newRule": "新建规则（聚焦输入值）",
+				"copyCommand": "复制命令",
+				"queue": "加入任务队列",
+				"showShortcuts": "显示此列表"
+			}
+		},
+		"savePreset": "另存为预设…"
+	},
+	"combine": {
+		"description": "从多个来源的流组成一个文件：例如从另一个文件加入英语字幕，或取一个版本的视频配另一个版本的音频。流一律复制，绝不重编码。",
+		"command": "将要执行的命令",
+		"queue": "加入任务",
+		"needTrack": "请至少从来源中添加一条轨道。",
+		"resolve": "请先解决 {n} 个问题 | 请先解决 {n} 个问题",
+		"submitted": "合成已加入队列：{name}。",
+		"viewJob": "在「任务」中查看进度",
+		"sources": {
+			"title": "来源",
+			"empty": "暂无来源。请在「文件」页选择，或在此处添加。",
+			"loading": "读取中…",
+			"add": "+ 添加",
+			"added": "已添加",
+			"remove": "移除来源 {name}",
+			"offset": "将来源 {label} 偏移",
+			"addSource": "添加来源…"
+		},
+		"tracks": {
+			"title": "输出轨道",
+			"hint": "拖动调整顺序",
+			"empty": "暂无轨道。请从左侧来源添加流。",
+			"track": "轨道",
+			"default": "默认",
+			"forced": "强制",
+			"actions": "操作",
+			"drag": "拖动调整顺序",
+			"languageOf": "轨道 {track} 的语言",
+			"titleOf": "轨道 {track} 的标题",
+			"defaultOf": "轨道 {track} 是其类型的默认轨道",
+			"forcedOf": "轨道 {track} 为强制字幕",
+			"up": "上移轨道 {track}",
+			"down": "下移轨道 {track}",
+			"remove": "移除轨道 {track}"
+		},
+		"output": {
+			"file": "输出文件",
+			"nextToFirst": "与来源 A 同目录",
+			"hint": "{'{name}'} 为来源 A 的文件名（不含扩展名），{'{ext}'} 为容器扩展名。目标文件必须尚不存在。"
+		},
+		"shortcuts": {
+			"title": "键盘快捷键",
+			"open": "键盘快捷键",
+			"body": "固定快捷键；未聚焦文本输入框时生效。轨道快捷键作用于最后点击的轨道。",
+			"actions": {
+				"addSource": "添加来源",
+				"trackUp": "上移轨道",
+				"trackDown": "下移轨道",
+				"removeTrack": "移除轨道",
+				"copyCommand": "复制命令",
+				"queue": "加入任务",
+				"showShortcuts": "显示此列表"
+			}
+		}
+	},
+	"cut": {
+		"status": {
+			"idle": "",
+			"loading": "正在加载项目…",
+			"saved": "项目已保存 ✓",
+			"saving": "保存中…",
+			"error": "项目保存失败",
+			"changed": "项目已保存 ✓ · 文件在片段保存后发生了变化，请确认片段仍然匹配",
+			"missing": "项目已保存 ✓ · 文件已不在原位置"
+		},
+		"actions": {
+			"undo": "撤销",
+			"undoHint": "撤销上一次更改（Ctrl+Z）",
+			"redo": "重做",
+			"redoHint": "重做已撤销的更改（Ctrl+Shift+Z）",
+			"add": "添加片段",
+			"addRange": "从所选范围添加片段",
+			"addHint": "从播放器的范围（用 I 和 O 设置）创建片段，或从播放头到结尾创建（A）",
+			"split": "在播放头处分割",
+			"splitHint": "将播放头所在的片段一分为二（S）",
+			"delete": "删除",
+			"deleteHint": "删除选中的片段（Delete）"
+		},
+		"timeline": {
+			"title": "时间线",
+			"zoom": "缩放",
+			"zoomIn": "放大",
+			"zoomOut": "缩小",
+			"fit": "适配全片",
+			"snap": "吸附",
+			"snapHint": "片段边缘吸附到关键帧和播放头；拖动时按住 Alt 可临时关闭吸附",
+			"waveformFrom": "波形来源",
+			"waveformOff": "关闭",
+			"noAudio": "无音频流",
+			"analysing": "正在分析音频… {time}",
+			"keyframesLoading": "正在读取关键帧…",
+			"thumbnailsLoading": "正在生成缩略图…",
+			"lanes": {
+				"time": "时间",
+				"thumbnails": "缩略图",
+				"waveform": "波形",
+				"segments": "片段",
+				"keyframes": "关键帧"
+			},
+			"segmentLabel": "片段 {n}",
+			"segmentName": "片段 {n}，{start} – {end}",
+			"dragHint": "在此拖动以创建片段",
+			"scrollHint": "拖动以滚动；Ctrl + 滚轮缩放"
+		},
+		"segments": {
+			"title": "片段",
+			"empty": "暂无片段。可在时间线片段轨上拖动、在播放器用 I 和 O 设置范围后添加，或使用「分割…」。",
+			"start": "起点",
+			"end": "终点",
+			"length": "时长",
+			"actions": "操作",
+			"startOf": "片段 {n} 的起点",
+			"endOf": "片段 {n} 的终点",
+			"goTo": "跳到片段 {n} 的起点",
+			"remove": "删除片段 {n}",
+			"typeHint": "输入 12:34.5、0:12:34.567、1h2m3s 或 754.5 这样的时间，然后按回车",
+			"errors": {
+				"invalid": "这不是有效的时间。",
+				"negative": "时间不能为负数。",
+				"pastEnd": "时间超出了文件结尾。",
+				"startAfterEnd": "终点必须晚于起点。"
+			}
+		},
+		"mode": {
+			"segments": "模式",
+			"keep": "保留片段",
+			"keepHint": "导出所选片段，其余部分丢弃。",
+			"remove": "移除片段",
+			"removeHint": "导出除所选片段之外的全部内容。",
+			"cut": "切片方式",
+			"keyframe": "关键帧",
+			"keyframeHint": "无损：每段从前一个关键帧开始，因此起点之后的内容不会丢失，但开头会多出最多一个 GOP。",
+			"normal": "普通",
+			"normalHint": "无损：每段严格从起点开始；画面在下一个关键帧处衔接，因此开头可能最多有一个 GOP 的黑屏。",
+			"smart": "智能",
+			"smartHint": "帧级精确：仅重编码每个切点附近的帧，其余部分无损复制。",
+			"smartChecking": "正在检查此文件能否智能切片…",
+			"smartUnsupported": "此文件不支持智能切片：{reason}",
+			"smartSummary": "在 {points} 个切点附近各重编码约 {seconds} 秒（{encoder}），其余部分无损复制。"
+		},
+		"export": {
+			"title": "导出为",
+			"separate": "多个独立文件",
+			"merged": "合并为一个文件",
+			"mergedHint": "使用 concat demuxer 拼接各段；需要视频流以及支持按关键帧寻址的容器。",
+			"output": "输出",
+			"outputHintSeparate": "媒体根目录内的模板：{'{n}'} 为段序号，{'{start}'} 和 {'{end}'} 为该段起止时间；不含占位符的名称会自动追加 {'-{n}'}。目标文件必须尚不存在。",
+			"outputHintMerged": "媒体根目录内的文件；不带扩展名时沿用输入文件的扩展名。目标文件必须尚不存在。",
+			"start": "导出",
+			"submitting": "提交中…",
+			"submitted": "切片已加入队列：{name}。",
+			"viewJob": "在「任务」中查看进度"
+		},
+		"plan": {
+			"title": "方案",
+			"planning": "规划中…",
+			"none": "添加片段并填写输出后，即可查看切点位置与将要执行的命令。",
+			"snapped": "（请求位置 {time}）",
+			"total": "{time}，共 {n} 个文件 | {time}，共 {n} 个文件",
+			"command": "将要执行的命令"
+		},
+		"split": {
+			"open": "分割…",
+			"title": "分割文件",
+			"body": "按最长时长、最大体积或指定份数在关键帧处切分，并用结果替换当前片段。导出前可在时间线上检查。",
+			"by": "分割依据",
+			"modes": {
+				"duration": "最长时长",
+				"size": "最大文件大小",
+				"count": "分割份数"
+			},
+			"errors": {
+				"duration": "请输入时长，例如 10:00 或 600。",
+				"size": "请输入大于零的大小。",
+				"count": "请输入 2 到 1000 之间的整数份数。"
+			},
+			"preview": "预览",
+			"planning": "规划中…",
+			"summary": "{n} 段 · {duration} · {size} | {n} 段 · {duration} · {size}",
+			"estimated": "预计大小",
+			"apply": "采用 {n} 段 | 采用 {n} 段",
+			"cancel": "取消"
+		},
+		"shortcuts": {
+			"title": "时间线快捷键",
+			"open": "时间线快捷键",
+			"body": "时间线与片段的固定快捷键；播放器自身的快捷键位于其键盘按钮后。",
+			"actions": {
+				"undo": "撤销",
+				"redo": "重做",
+				"zoomIn": "放大",
+				"zoomOut": "缩小",
+				"zoomFit": "适配整个文件",
+				"addSegment": "从范围或播放头添加片段",
+				"splitAtPlayhead": "在播放头处分割片段",
+				"deleteSegment": "删除选中片段"
+			},
+			"wheelZoom": "以指针为中心缩放",
+			"wheel": "滚轮",
+			"dragFree": "拖动时不吸附",
+			"segment": {
+				"title": "当片段获得焦点时（按 Tab 切到片段轨）",
+				"move": "整体移动一帧",
+				"start": "起点移动一帧",
+				"end": "终点移动一帧",
+				"select": "上一个 / 下一个片段"
+			}
+		}
+	},
+	"batch": {
+		"description": "对目录中符合通配符的每个文件执行同一项流操作，每个文件生成一个独立任务。请先查看试运行结果：它会列出所有输出以及将被跳过的文件。",
+		"steps": {
+			"input": "输入",
+			"operation": "操作",
+			"output": "输出"
+		},
+		"folder": {
+			"choose": "选择…",
+			"clear": "清除",
+			"none": "未选择文件夹"
+		},
+		"input": {
+			"folder": "文件夹",
+			"pattern": "通配符",
+			"patternHint": "针对文件名匹配，用逗号分隔：*.mp4, *.mkv",
+			"recursive": "包含子文件夹",
+			"checking": "正在查找文件…",
+			"matches": "匹配 {n} 个文件 | 匹配 {n} 个文件",
+			"noMatches": "没有匹配的文件。",
+			"showList": "显示列表",
+			"hideList": "隐藏列表"
+		},
+		"operation": {
+			"source": "操作来源",
+			"rules": "流规则",
+			"preset": "预设",
+			"choosePreset": "选择预设",
+			"noPresets": "暂无预设。可在「流处理」页保存，或在「预设」页新建。",
+			"manage": "管理预设",
+			"remuxNote": "没有规则时所有流都会复制：按模板扩展名所选的容器进行重封装。"
+		},
+		"output": {
+			"folder": "输出文件夹",
+			"sameAsSource": "与各输入文件同目录",
+			"template": "文件名模板",
+			"templateHint": "{'{name}'} 为输入文件名（不含扩展名），{'{ext}'} 为其扩展名，{'{lang}'} 为保留的音频语言，{'{date}'} 为今天，{'{n}'} 为文件序号，{'{parent}'} 为其所在文件夹。扩展名决定容器。",
+			"presetTemplate": "预设指定输出名称：{template}",
+			"existing": "若文件已存在：",
+			"skip": "跳过",
+			"overwrite": "覆盖",
+			"preview": "预览",
+			"previewInput": "输入",
+			"previewOutput": "输出",
+			"more": "… 另有 {n} 个",
+			"noFiles": "匹配到的文件名将显示在这里。",
+			"target": {
+				"container": "输出将写为 {container} 格式。",
+				"input": "每个输出沿用其输入文件的容器。",
+				"unknown": "扩展名未指定容器（MKV、MP4、MOV 或 WebM）；试运行会报告实际结果。"
+			},
+			"problems": {
+				"folder": "请选择要搜索的文件夹。",
+				"patterns": "请至少输入一个通配符。",
+				"preset": "请选择预设。",
+				"template": {
+					"empty": "请输入文件名模板。",
+					"separator": "模板不能包含路径分隔符；请在上方选择输出文件夹。",
+					"unclosed": "模板中存在未闭合的大括号。",
+					"unknown": "未知占位符 {'{'}{placeholder}{'}'}；请使用 {'{name}'}、{'{ext}'}、{'{lang}'}、{'{date}'}、{'{n}'} 或 {'{parent}'}。"
+				}
+			},
+			"langNote": "{'{lang}'} 在此处由试运行根据每个文件保留的音频流语言自动填入。"
+		},
+		"plan": {
+			"dryRun": "试运行",
+			"running": "规划中…",
+			"title": "试运行 · {ready} / {total} 就绪 | 试运行 · {ready} / {total} 就绪",
+			"stale": "试运行后设置已更改；加入队列前请重新试运行。",
+			"columns": {
+				"input": "输入",
+				"output": "输出",
+				"result": "结果"
+			},
+			"streams": "{kept} → {total} 条流",
+			"streamsKept": "保留 {kept} / {total} 条流",
+			"skipped": "已跳过",
+			"overwrites": "将替换已有文件",
+			"warnings": "{n} 条警告 | {n} 条警告",
+			"show": "显示 {name} 的流",
+			"hide": "隐藏 {name} 的流",
+			"command": "命令 · {name}",
+			"noFiles": "没有匹配的文件，无需执行。",
+			"date": "名称中的日期为 {date}"
+		},
+		"queue": "加入 {n} 个任务 | 加入 {n} 个任务",
+		"queueing": "加入队列中…",
+		"progress": {
+			"title": "批处理进度",
+			"summary": "已完成 {done} / {total}",
+			"failed": "{n} 个失败 | {n} 个失败",
+			"columns": {
+				"status": "状态",
+				"file": "文件",
+				"progress": "进度"
+			},
+			"failures": "失败文件",
+			"view": "在「任务」中打开",
+			"another": "新建批处理",
+			"skipped": "已跳过 {n} 个文件： | 已跳过 {n} 个文件："
+		}
+	},
+	"presets": {
+		"description": "已保存的操作：目标容器、流规则与输出名称，可在「流处理」页用于单个文件，或在「批处理」页用于整个文件夹。",
+		"empty": "暂无预设。可在「流处理」页通过「另存为预设…」保存，或在此处新建。",
+		"new": "新建预设",
+		"loading": "加载中…",
+		"card": {
+			"template": "输出：{template}",
+			"rules": "{n} 条规则 | {n} 条规则",
+			"noRules": "复制所有流",
+			"untaggedDrop": "丢弃无语言标签的流"
+		},
+		"actions": {
+			"applyFiles": "应用于文件 | 应用于 {n} 个文件 | 应用于 {n} 个文件",
+			"applyFilesHint": "请先在「文件」页选择文件。",
+			"applyBatch": "应用于批处理",
+			"edit": "编辑",
+			"delete": "删除"
+		},
+		"edit": {
+			"titleNew": "新建预设",
+			"titleEdit": "编辑 {name}",
+			"name": "名称",
+			"container": "容器",
+			"template": "输出名称",
+			"templateHint": "不含扩展名：由容器自动添加。{'{name}'} 为输入文件名，{'{lang}'} 为保留的音频语言，{'{date}'} 为日期，{'{n}'} 为批处理中的文件序号，{'{parent}'} 为其所在文件夹。",
+			"example": "{input} → {output}",
+			"create": "创建",
+			"save": "保存",
+			"cancel": "取消"
+		},
+		"delete": {
+			"title": "删除 {name}？",
+			"body": "已加入队列的任务将继续运行。此操作无法撤销。",
+			"confirm": "删除",
+			"cancel": "保留"
+		},
+		"save": {
+			"title": "另存为预设",
+			"body": "保存当前页面的规则、容器与输出名称，可复用于任意文件和批处理。",
+			"name": "名称",
+			"namePlaceholder": "仅英语、丢弃 DTS、MKV",
+			"reason": {
+				"extract": "提取操作无法保存为预设；预设用于将流复制到容器中。",
+				"videoOnly": "「仅视频」是一种模式而非规则，预设只保存规则：请改为按流类型添加丢弃规则。",
+				"container": "预设只能写入 MKV、MP4、MOV 或 WebM。"
+			},
+			"saved": "已保存为预设 {name}。",
+			"open": "打开「预设」",
+			"create": "保存",
+			"cancel": "取消"
+		}
+	}
+}
