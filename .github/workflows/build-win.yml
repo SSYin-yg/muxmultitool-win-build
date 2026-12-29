@@ -90,6 +90,9 @@ jobs:
       - name: Fix duplicate root scrollbar
         shell: bash
         run: git apply --ignore-whitespace .zh-assets/root-scrollbar.patch
+      - name: Enable FLV and all video container inputs
+        shell: bash
+        run: git apply --ignore-whitespace .zh-assets/flv-input-support.patch
       - name: Install pinned Rust toolchain
         shell: bash
         run: rustup toolchain install && rustup show active-toolchain
