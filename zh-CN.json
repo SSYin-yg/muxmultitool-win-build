@@ -847,6 +847,7 @@
 			"merged": "合并为一个文件",
 			"mergedHint": "使用 concat demuxer 拼接各段；需要视频流以及支持按关键帧寻址的容器。",
 			"output": "输出",
+			"chooseFolder": "选择文件夹",
 			"outputHintSeparate": "媒体根目录内的模板：{'{n}'} 为段序号，{'{start}'} 和 {'{end}'} 为该段起止时间；不含占位符的名称会自动追加 {'-{n}'}。目标文件必须尚不存在。",
 			"outputHintMerged": "媒体根目录内的文件；不带扩展名时沿用输入文件的扩展名。目标文件必须尚不存在。",
 			"start": "导出",
