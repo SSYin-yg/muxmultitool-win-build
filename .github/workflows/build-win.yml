@@ -147,6 +147,9 @@ jobs:
       - name: Move portrait preview left and export options into a dialog
         shell: bash
         run: git apply --ignore-whitespace .zh-assets/cut-preview-left-export-dialog.patch
+      - name: Decouple export submit from plan preview and adapt video orientation
+        shell: bash
+        run: git apply --ignore-whitespace .zh-assets/export-flow-orientation-fix.patch
       - name: Install pinned Rust toolchain
         shell: bash
         run: rustup toolchain install && rustup show active-toolchain
