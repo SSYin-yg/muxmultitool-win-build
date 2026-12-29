@@ -66,19 +66,27 @@ index 23565a6..4f3ba82 100644
  					>
  						{{ t("cut.export.cancel") }}
 diff --git a/web/src/features/player/components/PlayerView.vue b/web/src/features/player/components/PlayerView.vue
-index 6b45f03..40b595c 100644
+index 6b45f03..c9becff 100644
 --- a/web/src/features/player/components/PlayerView.vue
 +++ b/web/src/features/player/components/PlayerView.vue
-@@ -79,6 +79,8 @@ function onLoadedMetadata(): void {
+@@ -37,7 +37,7 @@ const {
+ 	editorLayout?: boolean;
+ }>();
+ const range = defineModel<PlayerRange>("range", { default: () => ({}) });
+-const emit = defineEmits<{ timeupdate: [seconds: number] }>();
++const emit = defineEmits<{ timeupdate: [seconds: number]; orientationChange: [portrait: boolean] }>();
+ const { t } = useI18n();
+ 
+ const video = useTemplateRef<HTMLVideoElement>("video");
+@@ -79,6 +79,7 @@ function onLoadedMetadata(): void {
  	sync();
  }
  const isPortrait = computed(() => (videoAspect.value ?? 16 / 9) < 1);
-+const emit = defineEmits<{ orientationChange: [portrait: boolean] }>();
 +watch(isPortrait, (portrait) => emit("orientationChange", portrait), { immediate: true });
  const stageStyle = computed(() => {
  	if (editorLayout) {
  		// Editor layout: the stage fills whatever space the flex column leaves it;
-@@ -349,7 +351,7 @@ defineExpose({ seek, play, pause, stepFrames, stepKeyframes, run, currentTime: r
+@@ -349,7 +350,7 @@ defineExpose({ seek, play, pause, stepFrames, stepKeyframes, run, currentTime: r
  
  <template>
  	<section class="flex min-w-0 flex-col gap-2" :class="[playerClass, { 'player-editor': editorLayout }]">
