@@ -144,6 +144,9 @@ jobs:
       - name: Guard preview session against cut layout switches
         shell: bash
         run: git apply --ignore-whitespace .zh-assets/preview-session-race.patch
+      - name: Move portrait preview left and export options into a dialog
+        shell: bash
+        run: git apply --ignore-whitespace .zh-assets/cut-preview-left-export-dialog.patch
       - name: Install pinned Rust toolchain
         shell: bash
         run: rustup toolchain install && rustup show active-toolchain

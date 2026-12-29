@@ -879,6 +879,9 @@
 		},
 		"export": {
 			"title": "导出为",
+			"dialogTitle": "导出设置",
+			"dialogDescription": "分项设置导出范围、筛选条件、文件格式、命名字段与文件名，然后提交切片任务。",
+			"cancel": "取消",
 			"scope": "导出范围",
 			"scopeSummary": "时间线上 {n} 个片段 · 共 {time} | 时间线上 {n} 个片段 · 共 {time}",
 			"scopeFull": "将导出完整源文件。",
