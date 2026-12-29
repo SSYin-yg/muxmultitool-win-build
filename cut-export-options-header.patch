@@ -1,0 +1,479 @@
+diff --git a/web/locales/en.json b/web/locales/en.json
+index 38e2f55..86a64cc 100644
+--- a/web/locales/en.json
++++ b/web/locales/en.json
+@@ -879,13 +879,33 @@
+ 		},
+ 		"export": {
+ 			"title": "Export as",
++			"scope": "Export range",
++			"scopeSummary": "{n} segment on the timeline · {time} total | {n} segments on the timeline · {time} total",
++			"scopeFull": "The whole source file will be exported.",
++			"filter": "Filter",
++			"applyFilter": "Use the current filter",
++			"applyFilterHint": "Export follows the timeline segments and the keep/remove choice above. Turn this off to export the entire source instead.",
++			"format": "File format",
+ 			"separate": "Separate files",
+ 			"merged": "One merged file",
+ 			"mergedHint": "The parts are joined with the concat demuxer; needs a video stream and a container that seeks by keyframe.",
++			"extension": "Container from the filename: {ext}",
++			"extensionInherited": "No extension typed yet; the input file's container is used.",
++			"fields": "Naming fields",
++			"fieldsHint": "Click a field to insert it at the caret in the filename.",
++			"fieldN": "part number",
++			"fieldNHint": "Insert {'{n}'}, the part number, into the filename.",
++			"fieldStart": "start time",
++			"fieldStartHint": "Insert {'{start}'}, the segment start time, into the filename.",
++			"fieldEnd": "end time",
++			"fieldEndHint": "Insert {'{end}'}, the segment end time, into the filename.",
++			"fileName": "File name",
+ 			"output": "Output",
++			"chooseFolder": "Choose folder",
+ 			"outputHintSeparate": "A template inside a media root: {'{n}'} is the part number, {'{start}'} and {'{end}'} its times; a name without a placeholder gets {'-{n}'}. The files must not exist yet.",
+ 			"outputHintMerged": "A file inside a media root; without an extension it takes the input's. It must not exist yet.",
+ 			"start": "Export",
++			"startDisabled": "Add a segment and an output first; then Export becomes available.",
+ 			"submitting": "Submitting…",
+ 			"submitted": "Cut queued: {name}.",
+ 			"viewJob": "View progress in Jobs"
+diff --git a/web/src/features/cut/components/CutSettings.vue b/web/src/features/cut/components/CutSettings.vue
+index 0f19c87..88a59b3 100644
+--- a/web/src/features/cut/components/CutSettings.vue
++++ b/web/src/features/cut/components/CutSettings.vue
+@@ -1,5 +1,6 @@
+ <script setup lang="ts">
+ import { type AppError, toAppError } from "~/core/libs/errors";
++import { extensionOf } from "~/core/libs/fileNames";
+ import { formatTimecode } from "~/core/libs/format";
+ import { type CheckSmartCutResponse, CutExport, CutMode, type PlanCutResponse, SegmentMode } from "~/generated/muxmultitool/cut/v1/cut_pb";
+ 
+@@ -8,9 +9,9 @@ import { defaultOutputInFolder } from "../lib/export";
+ import type { EditorState } from "../lib/segments";
+ 
+ /**
+- * The settings column of sketch 04: keep/remove, the cut mode (keyframe, normal, smart with the reason
+- * when the file cannot be smart cut), the export shape and output, the split dialog's button, the plan
+- * (where the cuts land, the outputs, the command) and the Export button that submits the job.
++ * The settings column of sketch 04, split into clear export options: scope (keep/remove), file format
++ * (separate/merged), naming fields, filename, cut mode and the plan. The Export button lives in the
++ * page header (top-right); this panel only configures what that button will submit.
+  */
+ const {
+ 	state,
+@@ -22,7 +23,6 @@ const {
+ 	planError,
+ 	output,
+ 	sourcePath,
+-	submitting = false,
+ 	submitted
+ } = defineProps<{
+ 	state: EditorState;
+@@ -34,7 +34,6 @@ const {
+ 	planError?: AppError;
+ 	output: string;
+ 	sourcePath: string;
+-	submitting?: boolean;
+ 	submitted?: { id: string; name: string };
+ }>();
+ const emit = defineEmits<{
+@@ -43,7 +42,6 @@ const emit = defineEmits<{
+ 	"update:export": [mode: CutExport];
+ 	"update:output": [output: string];
+ 	split: [];
+-	export: [];
+ }>();
+ const { t } = useI18n();
+ 
+@@ -59,7 +57,23 @@ const smartSummary = computed(() => {
+ 	);
+ 	return t("cut.mode.smartSummary", { seconds: reencoded.toFixed(1), points: cutPoints, encoder: smart?.encoder || "x264/x265" });
+ });
+-const canSubmit = computed(() => plan !== undefined && !planning && !submitting && !planError);
++
++/** Whether the current segment filter (keep/remove) is applied when exporting. */
++const applyFilter = defineModel<boolean>("applyFilter", { default: true });
++
++/** What the current scope covers, as a short independent summary line. */
++const scopeSummary = computed(() => {
++	const count = state.segments.length;
++	const total = state.segments.reduce((sum, segment) => sum + Math.max(0, segment.end - segment.start), 0);
++	return t("cut.export.scopeSummary", { n: count, time: formatTimecode(total) }, count);
++});
++
++/** Container extension implied by the filename, empty when none is typed yet. */
++const outputExtension = computed(() => {
++	const name = output.split(/[\\/]/).pop() ?? "";
++	const ext = extensionOf(name);
++	return ext === "" ? "" : `.${ext}`;
++});
+ 
+ const picker = useFilePicker();
+ async function chooseFolder(): Promise<void> {
+@@ -74,19 +88,48 @@ async function chooseFolder(): Promise<void> {
+ }
+ const error = ref<AppError>();
+ 
++/** Inserts a naming field at the caret of the filename input. */
++const outputInput = useTemplateRef<HTMLInputElement>("outputInput");
++function insertNameField(token: string): void {
++	const el = outputInput.value;
++	if (!el) {
++		emit("update:output", output + token);
++		return;
++	}
++	const start = el.selectionStart ?? output.length;
++	const end = el.selectionEnd ?? output.length;
++	const next = output.slice(0, start) + token + output.slice(end);
++	emit("update:output", next);
++	void nextTick(() => {
++		el.focus();
++		const caret = start + token.length;
++		el.setSelectionRange(caret, caret);
++	});
++}
++
++const nameFields = [
++	{ token: "{n}", key: "fieldN" },
++	{ token: "{start}", key: "fieldStart" },
++	{ token: "{end}", key: "fieldEnd" }
++] as const;
++
+ const radio = "flex items-start gap-2 text-sm";
+ const panel = "flex flex-col gap-2 rounded-md border border-border p-3";
++const fieldChip =
++	"rounded-md border border-border bg-surface px-2 py-1 font-mono text-xs hover:bg-surface-sunken focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-50";
+ </script>
+ 
+ <template>
+ 	<div class="flex min-w-0 flex-col gap-3">
++		<!-- Export scope: which parts of the source leave as output -->
+ 		<fieldset :class="panel">
+-			<legend class="px-1 text-sm font-bold">{{ t("cut.mode.segments") }}</legend>
++			<legend class="px-1 text-sm font-bold">{{ t("cut.export.scope") }}</legend>
+ 			<label :class="radio">
+ 				<input
+ 					type="radio"
+ 					class="mt-1 accent-accent"
+ 					:checked="state.segmentMode !== SegmentMode.REMOVE"
++					:disabled="!applyFilter"
+ 					@change="emit('update:segmentMode', SegmentMode.KEEP)"
+ 				/>
+ 				<span>{{ t("cut.mode.keep") }}<span class="block text-xs text-muted">{{ t("cut.mode.keepHint") }}</span></span>
+@@ -96,54 +139,31 @@ const panel = "flex flex-col gap-2 rounded-md border border-border p-3";
+ 					type="radio"
+ 					class="mt-1 accent-accent"
+ 					:checked="state.segmentMode === SegmentMode.REMOVE"
++					:disabled="!applyFilter"
+ 					@change="emit('update:segmentMode', SegmentMode.REMOVE)"
+ 				/>
+ 				<span>{{ t("cut.mode.remove") }}<span class="block text-xs text-muted">{{ t("cut.mode.removeHint") }}</span></span>
+ 			</label>
++			<p class="text-xs text-muted" role="status">
++				{{ applyFilter ? scopeSummary : t("cut.export.scopeFull") }}
++			</p>
+ 		</fieldset>
+ 
++		<!-- Whether the current segment filter applies to this export -->
+ 		<fieldset :class="panel">
+-			<legend class="px-1 text-sm font-bold">{{ t("cut.mode.cut") }}</legend>
+-			<label :class="radio">
+-				<input
+-					type="radio"
+-					class="mt-1 accent-accent"
+-					:checked="state.cutMode === CutMode.KEYFRAME"
+-					@change="emit('update:cutMode', CutMode.KEYFRAME)"
+-				/>
+-				<span>{{ t("cut.mode.keyframe") }}<span class="block text-xs text-muted">{{ t("cut.mode.keyframeHint") }}</span></span>
+-			</label>
+-			<label :class="radio">
+-				<input
+-					type="radio"
+-					class="mt-1 accent-accent"
+-					:checked="state.cutMode === CutMode.NORMAL"
+-					@change="emit('update:cutMode', CutMode.NORMAL)"
+-				/>
+-				<span>{{ t("cut.mode.normal") }}<span class="block text-xs text-muted">{{ t("cut.mode.normalHint") }}</span></span>
+-			</label>
+-			<label :class="radio" :title="smart && !smart.supported ? smart.reason : undefined">
+-				<input
+-					type="radio"
+-					class="mt-1 accent-accent disabled:opacity-50"
+-					:checked="state.cutMode === CutMode.SMART"
+-					:disabled="!smartSupported"
+-					@change="emit('update:cutMode', CutMode.SMART)"
+-				/>
+-				<span :class="{ 'text-muted': !smartSupported }">
+-					{{ t("cut.mode.smart") }}
+-					<span class="block text-xs text-muted">{{ t("cut.mode.smartHint") }}</span>
+-					<span v-if="smartChecking" class="block text-xs text-muted">{{ t("cut.mode.smartChecking") }}</span>
+-					<span v-else-if="smart && !smart.supported" class="block text-xs text-warning">{{
+-						t("cut.mode.smartUnsupported", { reason: smart.reason })
+-					}}</span>
+-					<span v-else-if="smartSummary" class="block text-xs text-text">{{ smartSummary }}</span>
++			<legend class="px-1 text-sm font-bold">{{ t("cut.export.filter") }}</legend>
++			<label class="flex items-start gap-2 text-sm">
++				<input v-model="applyFilter" type="checkbox" class="mt-1 accent-accent" />
++				<span>
++					{{ t("cut.export.applyFilter") }}
++					<span class="block text-xs text-muted">{{ t("cut.export.applyFilterHint") }}</span>
+ 				</span>
+ 			</label>
+ 		</fieldset>
+ 
++		<!-- File format: how many output files and which container -->
+ 		<fieldset :class="panel">
+-			<legend class="px-1 text-sm font-bold">{{ t("cut.export.title") }}</legend>
++			<legend class="px-1 text-sm font-bold">{{ t("cut.export.format") }}</legend>
+ 			<label :class="radio">
+ 				<input
+ 					type="radio"
+@@ -162,10 +182,43 @@ const panel = "flex flex-col gap-2 rounded-md border border-border p-3";
+ 				/>
+ 				<span>{{ t("cut.export.merged") }}<span class="block text-xs text-muted">{{ t("cut.export.mergedHint") }}</span></span>
+ 			</label>
++			<p class="text-xs text-muted">
++				{{
++					outputExtension
++						? t("cut.export.extension", { ext: outputExtension })
++						: t("cut.export.extensionInherited")
++				}}
++			</p>
++		</fieldset>
++
++		<!-- Naming fields that can be inserted into the filename -->
++		<fieldset :class="panel">
++			<legend class="px-1 text-sm font-bold">{{ t("cut.export.fields") }}</legend>
++			<div class="flex flex-wrap gap-1.5">
++				<button
++					v-for="field in nameFields"
++					:key="field.token"
++					type="button"
++					:class="fieldChip"
++					:disabled="state.export === CutExport.MERGED"
++					:title="t(`cut.export.${field.key}Hint`)"
++					@click="insertNameField(field.token)"
++				>
++					{{ field.token }}
++					<span class="ml-1 font-sans text-muted">{{ t(`cut.export.${field.key}`) }}</span>
++				</button>
++			</div>
++			<p class="text-xs text-muted">{{ t("cut.export.fieldsHint") }}</p>
++		</fieldset>
++
++		<!-- Filename / output path -->
++		<fieldset :class="panel">
++			<legend class="px-1 text-sm font-bold">{{ t("cut.export.fileName") }}</legend>
+ 			<label class="flex flex-col gap-1 text-sm">
+-				{{ t("cut.export.output") }}
++				<span class="sr-only">{{ t("cut.export.output") }}</span>
+ 				<div class="flex items-stretch gap-1">
+ 					<input
++						ref="outputInput"
+ 						type="text"
+ 						class="min-w-0 flex-1 rounded-md border border-border bg-surface px-2 py-1.5 font-mono text-xs"
+ 						:value="output"
+@@ -196,6 +249,47 @@ const panel = "flex flex-col gap-2 rounded-md border border-border p-3";
+ 			</div>
+ 		</fieldset>
+ 
++		<!-- Cut mode: how each cut point lands -->
++		<fieldset :class="panel">
++			<legend class="px-1 text-sm font-bold">{{ t("cut.mode.cut") }}</legend>
++			<label :class="radio">
++				<input
++					type="radio"
++					class="mt-1 accent-accent"
++					:checked="state.cutMode === CutMode.KEYFRAME"
++					@change="emit('update:cutMode', CutMode.KEYFRAME)"
++				/>
++				<span>{{ t("cut.mode.keyframe") }}<span class="block text-xs text-muted">{{ t("cut.mode.keyframeHint") }}</span></span>
++			</label>
++			<label :class="radio">
++				<input
++					type="radio"
++					class="mt-1 accent-accent"
++					:checked="state.cutMode === CutMode.NORMAL"
++					@change="emit('update:cutMode', CutMode.NORMAL)"
++				/>
++				<span>{{ t("cut.mode.normal") }}<span class="block text-xs text-muted">{{ t("cut.mode.normalHint") }}</span></span>
++			</label>
++			<label :class="radio" :title="smart && !smart.supported ? smart.reason : undefined">
++				<input
++					type="radio"
++					class="mt-1 accent-accent disabled:opacity-50"
++					:checked="state.cutMode === CutMode.SMART"
++					:disabled="!smartSupported"
++					@change="emit('update:cutMode', CutMode.SMART)"
++				/>
++				<span :class="{ 'text-muted': !smartSupported }">
++					{{ t("cut.mode.smart") }}
++					<span class="block text-xs text-muted">{{ t("cut.mode.smartHint") }}</span>
++					<span v-if="smartChecking" class="block text-xs text-muted">{{ t("cut.mode.smartChecking") }}</span>
++					<span v-else-if="smart && !smart.supported" class="block text-xs text-warning">{{
++						t("cut.mode.smartUnsupported", { reason: smart.reason })
++					}}</span>
++					<span v-else-if="smartSummary" class="block text-xs text-text">{{ smartSummary }}</span>
++				</span>
++			</label>
++		</fieldset>
++
+ 		<section :class="panel" :aria-label="t('cut.plan.title')">
+ 			<h3 class="text-sm font-bold">{{ t("cut.plan.title") }}</h3>
+ 			<p v-if="planning" class="text-xs text-muted">{{ t("cut.plan.planning") }}</p>
+@@ -226,17 +320,6 @@ const panel = "flex flex-col gap-2 rounded-md border border-border p-3";
+ 			<p v-else-if="!planning" class="text-xs text-muted">{{ t("cut.plan.none") }}</p>
+ 		</section>
+ 
+-		<div class="flex flex-wrap items-center gap-3">
+-			<button
+-				type="button"
+-				class="rounded-md bg-accent px-4 py-1.5 text-sm text-on-accent focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50"
+-				:disabled="!canSubmit"
+-				@click="emit('export')"
+-			>
+-				{{ t("cut.export.start") }}
+-			</button>
+-			<span v-if="submitting" class="text-sm text-muted">{{ t("cut.export.submitting") }}</span>
+-		</div>
+ 		<p v-if="submitted" class="text-sm" role="status">
+ 			{{ t("cut.export.submitted", { name: submitted.name }) }}
+ 			<RouterLink :to="jobLink(submitted.id)" class="text-accent underline">{{ t("cut.export.viewJob") }}</RouterLink>
+diff --git a/web/src/pages/cut.vue b/web/src/pages/cut.vue
+index a218041..63d4d72 100644
+--- a/web/src/pages/cut.vue
++++ b/web/src/pages/cut.vue
+@@ -98,7 +98,21 @@ watch(
+ 	}
+ );
+ const smart = useSmartCut(fileId);
+-const plan = useCutPlan(fileId, state, output);
++// Export options: whether the timeline's segment filter applies, and the state the plan/submit use
++const applyFilter = ref(true);
++const exportState = computed<EditorState>(() => {
++	if (applyFilter.value) {
++		return state.value;
++	}
++	const end = duration.value;
++	return {
++		segments: end > 0 ? [{ id: -1, start: 0, end }] : [],
++		segmentMode: SegmentMode.KEEP,
++		cutMode: state.value.cutMode,
++		export: state.value.export
++	};
++});
++const plan = useCutPlan(fileId, exportState, output);
+ const minLength = computed(() => (frameRate.value ? 1 / frameRate.value : undefined));
+ const selected = computed(() => state.value.segments.find((segment) => segment.id === selectedId.value));
+ const statusKey = computed(() => {
+@@ -291,8 +305,9 @@ useEventListener(window, "keydown", (event) => {
+ // Export: a cut job, linked to its progress
+ const submitting = ref(false);
+ const submitted = ref<{ id: string; name: string }>();
++const canSubmit = computed(() => plan.plan.value !== undefined && !plan.planning.value && !submitting.value && !plan.error.value);
+ async function exportCut(): Promise<void> {
+-	if (!fileId.value) {
++	if (!fileId.value || !canSubmit.value) {
+ 		return;
+ 	}
+ 	error.value = undefined;
+@@ -300,7 +315,7 @@ async function exportCut(): Promise<void> {
+ 	submitting.value = true;
+ 	try {
+ 		const response = await jobsClient.submitJob({
+-			operation: { case: "cut", value: toCutOperation(fileId.value, state.value, output.value) }
++			operation: { case: "cut", value: toCutOperation(fileId.value, exportState.value, output.value) }
+ 		});
+ 		if (response.job) {
+ 			submitted.value = { id: response.job.id, name: response.job.name };
+@@ -440,9 +455,10 @@ const toolButton =
+ 			<ErrorPanel v-else-if="thumbnails.error.value" :error="thumbnails.error.value" />
+ 			<ErrorPanel v-else-if="waveform.error.value" :error="waveform.error.value" />
+ 
+-			<!-- Settings / export -->
++			<!-- Settings / export options (Export button lives in the header) -->
+ 			<CutSettings
+ 				class="min-w-0"
++				v-model:apply-filter="applyFilter"
+ 				:state="state"
+ 				:duration="duration"
+ 				:smart="smart.check.value"
+@@ -452,20 +468,18 @@ const toolButton =
+ 				:plan-error="plan.error.value"
+ 				:output="output"
+ 				:source-path="project.sourcePath.value"
+-				:submitting="submitting"
+ 				:submitted="submitted"
+ 				@update:segment-mode="commit({ segmentMode: $event })"
+ 				@update:cut-mode="commit({ cutMode: $event })"
+ 				@update:export="setExport"
+ 				@update:output="output = $event"
+ 				@split="splitOpen = true"
+-				@export="exportCut"
+ 			/>
+ 		</aside>
+ 
+ 		<!-- Main area: toolbar + player + timeline + transport -->
+ 		<div class="flex min-w-0 flex-1 flex-col">
+-			<!-- Compact header bar -->
++			<!-- Compact header bar: open, path, status, export at the top-right -->
+ 			<header class="flex shrink-0 flex-wrap items-center gap-2 border-b border-border px-3 py-1.5">
+ 				<button
+ 					type="button"
+@@ -485,6 +499,16 @@ const toolButton =
+ 				>
+ 					{{ t(`cut.status.${statusKey}`) }}
+ 				</span>
++				<span v-if="submitting" class="shrink-0 text-xs text-muted" role="status">{{ t("cut.export.submitting") }}</span>
++				<button
++					type="button"
++					class="ml-auto shrink-0 rounded-md bg-accent px-3 py-1 text-xs font-medium text-on-accent shadow-sm focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-50"
++					:disabled="!canSubmit"
++					:title="canSubmit ? t('cut.export.start') : t('cut.export.startDisabled')"
++					@click="exportCut"
++				>
++					{{ t("cut.export.start") }}
++				</button>
+ 			</header>
+ 
+ 			<!-- Edit toolbar -->
+@@ -586,6 +610,17 @@ const toolButton =
+ 			>
+ 				{{ t(`cut.status.${statusKey}`) }}
+ 			</span>
++			<span v-if="submitting" class="text-xs text-muted" role="status">{{ t("cut.export.submitting") }}</span>
++			<button
++				v-if="fileId"
++				type="button"
++				class="ml-auto shrink-0 rounded-md bg-accent px-3.5 py-1.5 text-sm font-medium text-on-accent shadow-sm focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-50"
++				:disabled="!canSubmit"
++				:title="canSubmit ? t('cut.export.start') : t('cut.export.startDisabled')"
++				@click="exportCut"
++			>
++				{{ t("cut.export.start") }}
++			</button>
+ 		</header>
+ 		<!-- Save/load outcomes: an error panel with a way forward, and a clear note when the source moved -->
+ 		<ErrorPanel v-if="error" :error="error" class="max-w-prose" />
+@@ -748,6 +783,7 @@ const toolButton =
+ 				</section>
+ 				<CutSettings
+ 					class="min-w-0"
++					v-model:apply-filter="applyFilter"
+ 					:state="state"
+ 					:duration="duration"
+ 					:smart="smart.check.value"
+@@ -757,14 +793,12 @@ const toolButton =
+ 					:plan-error="plan.error.value"
+ 					:output="output"
+ 					:source-path="project.sourcePath.value"
+-					:submitting="submitting"
+ 					:submitted="submitted"
+ 					@update:segment-mode="commit({ segmentMode: $event })"
+ 					@update:cut-mode="commit({ cutMode: $event })"
+ 					@update:export="setExport"
+ 					@update:output="output = $event"
+ 					@split="splitOpen = true"
+-					@export="exportCut"
+ 				/>
+ 			</div>
+ 
