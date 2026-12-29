@@ -1,0 +1,26 @@
+diff --git a/web/src/pages/cut.vue b/web/src/pages/cut.vue
+index 84d75e8..035e3e8 100644
+--- a/web/src/pages/cut.vue
++++ b/web/src/pages/cut.vue
+@@ -238,7 +238,7 @@ async function exportCut(): Promise<void> {
+ async function openFile(): Promise<void> {
+ 	error.value = undefined;
+ 	try {
+-		const [file] = await picker.pickFiles({ extensions: ["mkv", "mp4", "webm", "m2ts", "ts", "mov", "avi"] });
++		const [file] = await picker.pickFiles({ extensions: ["3gp", "avi", "flv", "m2ts", "m4v", "mkv", "mov", "mp4", "mpeg", "mpg", "mts", "ogv", "ts", "vob", "webm", "wmv"] });
+ 		// The query carries the entry id, the only form the services accept; a file that is gone gives no entry
+ 		const [entry] = file ? await entriesForPicked(filesClient, picker.mode, [file]) : [];
+ 		if (entry) {
+diff --git a/web/src/pages/merge.vue b/web/src/pages/merge.vue
+index a637421..26c6959 100644
+--- a/web/src/pages/merge.vue
++++ b/web/src/pages/merge.vue
+@@ -48,7 +48,7 @@ const submitted = ref<{ id: string; name: string }>();
+ async function addFiles() {
+ 	error.value = undefined;
+ 	try {
+-		const picked = await picker.pickFiles({ extensions: ["mkv", "mp4", "webm", "m2ts", "ts", "mov", "avi"], multiple: true });
++		const picked = await picker.pickFiles({ extensions: ["3gp", "avi", "flv", "m2ts", "m4v", "mkv", "mov", "mp4", "mpeg", "mpg", "mts", "ogv", "ts", "vob", "webm", "wmv"], multiple: true });
+ 		selection.add(await entriesForPicked(filesClient, picker.mode, picked));
+ 	} catch (cause) {
+ 		error.value = toAppError(cause);
