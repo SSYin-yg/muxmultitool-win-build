@@ -1,0 +1,126 @@
+diff --git a/web/src/features/player/components/PlayerView.vue b/web/src/features/player/components/PlayerView.vue
+index 9400575..6b45f03 100644
+--- a/web/src/features/player/components/PlayerView.vue
++++ b/web/src/features/player/components/PlayerView.vue
+@@ -113,6 +113,13 @@ const modeKey = computed(() => {
+ 
+ // Source attachment follows the session; the engine is chosen once the element exists
+ let attached: AttachedSource | undefined;
++let manifestRecoveries = 0;
++watch(
++	() => fileId,
++	() => {
++		manifestRecoveries = 0;
++	}
++);
+ function detach(): void {
+ 	attached?.detach();
+ 	attached = undefined;
+@@ -130,6 +137,12 @@ watch(
+ 		const source = await attachPreview(element, session.playlistUrl, chosen, {
+ 			onFatalError: (detail) => {
+ 				fatal.value = detail;
++				// A session can disappear while layouts switch. Restart it once instead of
++				// leaving a dead playlist URL that requires reopening the file.
++				if (detail.includes("manifestLoadError") && manifestRecoveries < 2) {
++					manifestRecoveries += 1;
++					void preview.restart();
++				}
+ 			}
+ 		});
+ 		if (preview.session.value !== session || video.value !== element) {
+diff --git a/web/src/features/player/composables/usePreviewSession.ts b/web/src/features/player/composables/usePreviewSession.ts
+index c3c9749..41e8d26 100644
+--- a/web/src/features/player/composables/usePreviewSession.ts
++++ b/web/src/features/player/composables/usePreviewSession.ts
+@@ -1,11 +1,52 @@
+ import { type MaybeRefOrGetter, onScopeDispose, ref, shallowRef, toValue, watch } from "vue";
+ 
+ import { type AppError, toAppError } from "~/core/libs/errors";
+-import { useRpcClient } from "~/core/libs/rpc";
++import { getRpcClient, useRpcClient } from "~/core/libs/rpc";
+ import { MediaService, type StartPreviewResponse } from "~/generated/muxmultitool/media/v1/media_pb";
+ 
+ export type PreviewStatus = "idle" | "starting" | "ready" | "error";
+ 
++/**
++ * Preview sessions are shared per source file by the server, so two views (e.g. the two cut layouts
++ * while the stream report arrives) can end up with the same `mediaId`. A view that is being disposed
++ * must not stop a session that another view is starting or already using: that would make the live
++ * playlist URL return 404 (`networkError/manifestLoadError`). Reference-count active sessions and
++ * delay the stop briefly so a replacement view can retain the session first.
++ */
++const activeSessions = new Map<string, number>();
++const pendingStops = new Map<string, ReturnType<typeof setTimeout>>();
++const STOP_GRACE_MS = 500;
++
++function retainSession(mediaId: string): void {
++	const timer = pendingStops.get(mediaId);
++	if (timer) {
++		clearTimeout(timer);
++		pendingStops.delete(mediaId);
++	}
++	activeSessions.set(mediaId, (activeSessions.get(mediaId) ?? 0) + 1);
++}
++
++function releaseSession(mediaId: string): void {
++	const count = (activeSessions.get(mediaId) ?? 1) - 1;
++	if (count > 0) {
++		activeSessions.set(mediaId, count);
++		return;
++	}
++	activeSessions.delete(mediaId);
++	if (pendingStops.has(mediaId)) {
++		return;
++	}
++	const timer = setTimeout(() => {
++		pendingStops.delete(mediaId);
++		if (activeSessions.has(mediaId)) {
++			return;
++		}
++		// Fire and forget: the server also expires idle sessions on its own
++		getRpcClient(MediaService).stopPreview({ mediaId }).catch(() => {});
++	}, STOP_GRACE_MS);
++	pendingStops.set(mediaId, timer);
++}
++
+ /**
+  * The HLS preview session of a file: `StartPreview` when the id is set or changes, `StopPreview` for the
+  * previous session and when the scope ends. The playlist is then fetched by URL from the video element.
+@@ -21,8 +62,7 @@ export function usePreviewSession(fileId: MaybeRefOrGetter<string | undefined>)
+ 		const current = session.value;
+ 		session.value = undefined;
+ 		if (current) {
+-			// Fire and forget: the server also expires idle sessions on its own
+-			client.stopPreview({ mediaId: current.mediaId }).catch(() => {});
++			releaseSession(current.mediaId);
+ 		}
+ 	}
+ 
+@@ -41,9 +81,10 @@ export function usePreviewSession(fileId: MaybeRefOrGetter<string | undefined>)
+ 			const response = await client.startPreview({ fileId: id });
+ 			if (mine !== generation) {
+ 				// The file changed while this call ran; its session is not ours any more
+-				client.stopPreview({ mediaId: response.mediaId }).catch(() => {});
++				releaseSession(response.mediaId);
+ 				return;
+ 			}
++			retainSession(response.mediaId);
+ 			session.value = response;
+ 			status.value = "ready";
+ 		} catch (cause) {
+diff --git a/web/src/pages/cut.vue b/web/src/pages/cut.vue
+index 63d4d72..b3d3f9f 100644
+--- a/web/src/pages/cut.vue
++++ b/web/src/pages/cut.vue
+@@ -659,7 +659,9 @@ const toolButton =
+ 			{{ t("cut.status.changed") }}
+ 		</p>
+ 
+-		<template v-if="fileId">
++		<!-- Wait for the stream report before mounting: portrait switches to the other layout without
++		     starting a throwaway preview session that could cancel the real one. -->
++		<template v-if="fileId && !streams.loading.value">
+ 			<PlayerView
+ 				ref="player"
+ 				:key="fileId"
