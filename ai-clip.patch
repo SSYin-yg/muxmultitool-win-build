@@ -193,12 +193,13 @@ diff --git a/crates/server/src/system.rs b/crates/server/src/system.rs
 index 5e39fbc..f8ff31c 100644
 --- a/crates/server/src/system.rs
 +++ b/crates/server/src/system.rs
-@@ -2,19 +2,27 @@
+@@ -2,18 +2,26 @@
  
  use std::future::{Future, ready};
  use std::sync::Arc;
+-
 +use std::time::Duration;
- 
++
 +use base64::Engine;
  use connectrpc::{ConnectError, RequestContext, Response, ServiceRequest, ServiceResult};
  use muxmultitool_core::ffmpeg::capabilities::{self as caps, CodecKind as CoreKind};
@@ -215,14 +216,13 @@ index 5e39fbc..f8ff31c 100644
  	ThemeSetting, UpdateSettingsRequest, UpdateSettingsResponse,
  };
  use tracing::warn;
- 
++
 +const PROBE_TIMEOUT: Duration = Duration::from_secs(20);
 +const FRAME_TIMEOUT: Duration = Duration::from_secs(20);
-+
+ 
  use crate::AppState;
  
- /// The version reported by `GetVersion`: the workspace version from `Cargo.toml`.
-@@ -113,6 +121,109 @@ impl SystemService for System {
+@@ -113,6 +121,111 @@
  			..Default::default()
  		}))
  	}
@@ -305,6 +305,7 @@ index 5e39fbc..f8ff31c 100644
 +				Ok(bytes) if !bytes.is_empty() => frames.push(ExtractedFrame {
 +					time_seconds: t,
 +					jpeg_base64: base64::engine::general_purpose::STANDARD.encode(bytes),
++					__buffa_unknown_fields: Default::default(),
 +				}),
 +				Ok(_) => warn!(time = t, "empty frame extracted"),
 +				Err(error) => warn!(%error, time = t, "cannot extract frame"),
@@ -313,6 +314,7 @@ index 5e39fbc..f8ff31c 100644
 +		Ok(Response::new(ExtractFramesResponse {
 +			duration_seconds: duration,
 +			frames,
++			__buffa_unknown_fields: Default::default(),
 +		}))
 +	}
 +}
@@ -332,10 +334,13 @@ index 5e39fbc..f8ff31c 100644
  }
  
  fn settings_to_proto(settings: settings::Settings) -> Settings {
-@@ -132,6 +243,18 @@ fn settings_to_proto(settings: settings::Settings) -> Settings {
- 				..Default::default()
- 			})
- 			.into(),
+@@ -129,6 +242,18 @@
+ 				variant: theme.variant,
+ 				light_variant: theme.light_variant,
+ 				dark_variant: theme.dark_variant,
++				..Default::default()
++			})
++			.into(),
 +		ai_model: settings
 +			.ai_model
 +			.map(|ai| AiModelSetting {
@@ -345,13 +350,10 @@ index 5e39fbc..f8ff31c 100644
 +				timeout_seconds: ai.timeout_seconds,
 +				frame_interval_seconds: ai.frame_interval_seconds,
 +				max_frames: ai.max_frames,
-+				..Default::default()
-+			})
-+			.into(),
- 		..Default::default()
- 	}
- }
-@@ -153,6 +276,14 @@ fn settings_from_proto(settings: Settings) -> settings::Settings {
+ 				..Default::default()
+ 			})
+ 			.into(),
+@@ -153,6 +278,14 @@
  				light_variant: theme.light_variant,
  				dark_variant: theme.dark_variant,
  			}),
