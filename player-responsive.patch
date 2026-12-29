@@ -1,0 +1,17 @@
+diff --git a/web/src/features/player/components/PlayerView.vue b/web/src/features/player/components/PlayerView.vue
+index db78d8b..b4fc3ee 100644
+--- a/web/src/features/player/components/PlayerView.vue
++++ b/web/src/features/player/components/PlayerView.vue
+@@ -338,10 +338,10 @@ defineExpose({ seek, play, pause, stepFrames, stepKeyframes, run, currentTime: r
+ 			</div>
+ 		</header>
+ 
+-		<div class="stage relative aspect-video w-full overflow-hidden rounded-md @container">
++		<div class="stage relative h-[min(56dvh,560px)] w-full overflow-hidden rounded-md @container">
+ 			<video
+ 				ref="video"
+-				class="size-full"
++				class="size-full object-contain"
+ 				playsinline
+ 				preload="auto"
+ 				@click="run('togglePlay')"
