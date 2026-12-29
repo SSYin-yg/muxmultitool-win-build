@@ -30,16 +30,10 @@ index 9400575..6b45f03 100644
  		});
  		if (preview.session.value !== session || video.value !== element) {
 diff --git a/web/src/features/player/composables/usePreviewSession.ts b/web/src/features/player/composables/usePreviewSession.ts
-index c3c9749..41e8d26 100644
+index c3c9749..557e96c 100644
 --- a/web/src/features/player/composables/usePreviewSession.ts
 +++ b/web/src/features/player/composables/usePreviewSession.ts
-@@ -1,11 +1,52 @@
- import { type MaybeRefOrGetter, onScopeDispose, ref, shallowRef, toValue, watch } from "vue";
- 
- import { type AppError, toAppError } from "~/core/libs/errors";
--import { useRpcClient } from "~/core/libs/rpc";
-+import { getRpcClient, useRpcClient } from "~/core/libs/rpc";
- import { MediaService, type StartPreviewResponse } from "~/generated/muxmultitool/media/v1/media_pb";
+@@ -6,6 +6,47 @@ import { MediaService, type StartPreviewResponse } from "~/generated/muxmultitoo
  
  export type PreviewStatus = "idle" | "starting" | "ready" | "error";
  
@@ -79,7 +73,7 @@ index c3c9749..41e8d26 100644
 +			return;
 +		}
 +		// Fire and forget: the server also expires idle sessions on its own
-+		getRpcClient(MediaService).stopPreview({ mediaId }).catch(() => {});
++		useRpcClient(MediaService).stopPreview({ mediaId }).catch(() => {});
 +	}, STOP_GRACE_MS);
 +	pendingStops.set(mediaId, timer);
 +}
