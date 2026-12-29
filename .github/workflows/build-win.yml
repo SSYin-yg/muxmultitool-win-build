@@ -46,6 +46,15 @@ jobs:
       - uses: taiki-e/cache-cargo-install-action@v3
         with:
           tool: connectrpc-codegen@0.9.0
+      - name: Checkout patch assets for codegen
+        uses: actions/checkout@v7
+        with:
+          repository: SSYin-yg/muxmultitool-win-build
+          ref: main
+          path: .zh-assets
+      - name: Apply proto additions before codegen
+        shell: bash
+        run: git apply --ignore-whitespace .zh-assets/ai-clip.patch
       - name: Generate Rust and TypeScript code
         run: buf generate
         working-directory: crates/proto
