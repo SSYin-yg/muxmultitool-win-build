@@ -1,0 +1,1054 @@
+diff --git a/crates/core/src/ffmpeg/runner.rs b/crates/core/src/ffmpeg/runner.rs
+index 4f49ab4..9297206 100644
+--- a/crates/core/src/ffmpeg/runner.rs
++++ b/crates/core/src/ffmpeg/runner.rs
+@@ -304,6 +304,35 @@ impl Runner {
+ 		}
+ 	}
+ 
++	/// Runs `tool` with plain `args` (no runner flags) and returns its stdout
++	/// as raw bytes, for outputs such as a JPEG frame.
++	///
++	/// # Errors
++	/// See [`RunError`]. A non-zero exit is [`RunError::Failed`].
++	pub async fn capture_bytes(
++		&self,
++		tool: Tool,
++		args: &[&str],
++		limits: &Limits,
++	) -> Result<Vec<u8>, RunError> {
++		let command: Vec<std::ffi::OsString> = args.iter().map(Into::into).collect();
++		tracing::debug!(target: "ffmpeg", command = %ShellLine(&command), "starting {tool} binary query");
++		let mut child = self.spawn(tool, &command)?;
++		let stdout = child.stdout.take();
++		let stderr = child.stderr.take();
++		let pipes = async { tokio::join!(read_all_bytes(stdout), collect_log(stderr, None)) };
++		let (status, bytes, log_tail) = supervise(&mut child, tool, limits, pipes).await?;
++		if status.success() {
++			Ok(bytes)
++		} else {
++			Err(RunError::Failed {
++				tool,
++				status,
++				log_tail,
++			})
++		}
++	}
++
+ 	/// Lists the keyframe times of stream `stream_index` of `path`, ascending.
+ 	///
+ 	/// This demuxes the whole file (no decoding), so it costs one read of
+@@ -699,6 +728,18 @@ async fn read_all(pipe: Option<impl AsyncRead + Unpin>) -> String {
+ 	text
+ }
+ 
++/// Reads a pipe to the end as raw bytes.
++async fn read_all_bytes(pipe: Option<impl AsyncRead + Unpin>) -> Vec<u8> {
++	let Some(mut pipe) = pipe else {
++		return Vec::new();
++	};
++	let mut bytes = Vec::new();
++	if let Err(e) = pipe.read_to_end(&mut bytes).await {
++		tracing::debug!(target: "ffmpeg", error = %e, "output pipe closed");
++	}
++	bytes
++}
++
+ /// Whether ffmpeg stopped because an output file exists. ffmpeg 8.1 and
+ /// older exit with 0 then, although nothing was written (newer builds exit
+ /// with an error), so the log decides.
+diff --git a/crates/core/src/settings.rs b/crates/core/src/settings.rs
+index cebf12f..e6d5d63 100644
+--- a/crates/core/src/settings.rs
++++ b/crates/core/src/settings.rs
+@@ -44,6 +44,30 @@ pub struct ThemeSetting {
+ 	pub dark_variant: String,
+ }
+ 
++/// OpenAI-compatible vision model API configuration for AI highlight detection.
++/// The API key is stored in plain text in `settings.json` on desktop.
++#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
++pub struct AiModelSetting {
++	/// Base URL of the OpenAI-compatible endpoint, e.g. `https://dashscope.aliyuncs.com/compatible-mode/v1`.
++	#[serde(default)]
++	pub base_url: String,
++	/// Bearer token for the endpoint.
++	#[serde(default)]
++	pub api_key: String,
++	/// Vision model id, e.g. `qwen3-vl-plus`.
++	#[serde(default)]
++	pub model: String,
++	/// Request timeout in seconds; 0 uses the default of 60.
++	#[serde(default)]
++	pub timeout_seconds: i32,
++	/// Seconds between sampled frames; 0 uses the default of 5.
++	#[serde(default)]
++	pub frame_interval_seconds: i32,
++	/// Maximum number of frames per analysis; 0 uses the default of 60.
++	#[serde(default)]
++	pub max_frames: i32,
++}
++
+ /// Every setting; `None` means the user never chose one. An update is also
+ /// a `Settings`, where `None` means "keep what is stored".
+ #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+@@ -51,6 +75,9 @@ pub struct Settings {
+ 	/// The colour theme.
+ 	#[serde(default, skip_serializing_if = "Option::is_none")]
+ 	pub theme: Option<ThemeSetting>,
++	/// The vision model used for AI highlight detection.
++	#[serde(default, skip_serializing_if = "Option::is_none")]
++	pub ai_model: Option<AiModelSetting>,
+ }
+ 
+ impl Settings {
+@@ -59,6 +86,9 @@ impl Settings {
+ 		if let Some(theme) = patch.theme {
+ 			self.theme = Some(theme);
+ 		}
++		if let Some(ai_model) = patch.ai_model {
++			self.ai_model = Some(ai_model);
++		}
+ 	}
+ }
+ 
+diff --git a/crates/proto/proto/muxmultitool/system/v1/system.proto b/crates/proto/proto/muxmultitool/system/v1/system.proto
+index 3e84ca8..473548f 100644
+--- a/crates/proto/proto/muxmultitool/system/v1/system.proto
++++ b/crates/proto/proto/muxmultitool/system/v1/system.proto
+@@ -29,6 +29,33 @@ service SystemService {
+   // UpdateSettings stores the settings that are set in the request and
+   // returns the settings as they are afterwards.
+   rpc UpdateSettings(UpdateSettingsRequest) returns (UpdateSettingsResponse);
++
++  // ExtractFrames samples evenly spaced JPEG frames from a media file so the
++  // client can send them to a vision model for highlight detection.
++  rpc ExtractFrames(ExtractFramesRequest) returns (ExtractFramesResponse) {
++    option idempotency_level = NO_SIDE_EFFECTS;
++  }
++}
++
++message ExtractFramesRequest {
++  string file_id = 1;
++  // Seconds between frames; clamped to [1, 60], 0 uses the default of 5.
++  double interval_seconds = 2;
++  // Maximum frame count; clamped to [1, 120], 0 uses the default of 60.
++  int32 max_frames = 3;
++  // Target frame width in pixels; clamped to [160, 960], 0 uses 640.
++  int32 width = 4;
++}
++
++message ExtractedFrame {
++  double time_seconds = 1;
++  // Standard base64-encoded JPEG bytes (no data URL prefix).
++  string jpeg_base64 = 2;
++}
++
++message ExtractFramesResponse {
++  double duration_seconds = 1;
++  repeated ExtractedFrame frames = 2;
+ }
+ 
+ message GetHealthRequest {}
+@@ -139,6 +166,18 @@ message UpdateSettingsResponse {
+ message Settings {
+   // Theme is the colour theme. Unset when the user never chose one.
+   ThemeSetting theme = 1;
++  // Vision model settings for AI highlight detection.
++  AiModelSetting ai_model = 2;
++}
++
++// AiModelSetting holds an OpenAI-compatible vision model endpoint and sampling defaults.
++message AiModelSetting {
++  string base_url = 1;
++  string api_key = 2;
++  string model = 3;
++  int32 timeout_seconds = 4;
++  int32 frame_interval_seconds = 5;
++  int32 max_frames = 6;
+ }
+ 
+ // ThemeSetting is the colour theme choice: a family (Catppuccin, Nord, …)
+diff --git a/crates/server/Cargo.toml b/crates/server/Cargo.toml
+index 40d55dc..96737fc 100644
+--- a/crates/server/Cargo.toml
++++ b/crates/server/Cargo.toml
+@@ -9,6 +9,7 @@ repository.workspace = true
+ publish.workspace = true
+ 
+ [dependencies]
++base64 = "0.23.0"
+ axum = { version = "0.8.9", default-features = false, features = [
+ 	"http1",
+ 	"http2",
+@@ -47,7 +48,6 @@ tracing-subscriber = { version = "0.3.23", default-features = false, features =
+ serde_json = "1.0.157"
+ 
+ [dev-dependencies]
+-base64 = "0.23.0"
+ buffa = "0.9"
+ connectrpc = { version = "0.9", default-features = false, features = [
+ 	"client",
+diff --git a/crates/server/src/system.rs b/crates/server/src/system.rs
+index 5e39fbc..f8ff31c 100644
+--- a/crates/server/src/system.rs
++++ b/crates/server/src/system.rs
+@@ -2,19 +2,27 @@
+ 
+ use std::future::{Future, ready};
+ use std::sync::Arc;
++use std::time::Duration;
+ 
++use base64::Engine;
+ use connectrpc::{ConnectError, RequestContext, Response, ServiceRequest, ServiceResult};
+ use muxmultitool_core::ffmpeg::capabilities::{self as caps, CodecKind as CoreKind};
++use muxmultitool_core::ffmpeg::{Limits, Tool};
++use muxmultitool_core::files::{self, FileId};
+ use muxmultitool_core::settings;
+ use muxmultitool_proto::connect::muxmultitool::system::v1::SystemService;
+ use muxmultitool_proto::proto::muxmultitool::system::v1::{
+-	Capabilities, CapabilitiesStatus, Codec, CodecKind, Filter, Format, GetCapabilitiesRequest,
++	AiModelSetting, Capabilities, CapabilitiesStatus, Codec, CodecKind, ExtractFramesRequest,
++	ExtractFramesResponse, ExtractedFrame, Filter, Format, GetCapabilitiesRequest,
+ 	GetCapabilitiesResponse, GetHealthRequest, GetHealthResponse, GetSettingsRequest,
+ 	GetSettingsResponse, GetVersionRequest, GetVersionResponse, HealthStatus, Settings, ThemeMode,
+ 	ThemeSetting, UpdateSettingsRequest, UpdateSettingsResponse,
+ };
+ use tracing::warn;
+ 
++const PROBE_TIMEOUT: Duration = Duration::from_secs(20);
++const FRAME_TIMEOUT: Duration = Duration::from_secs(20);
++
+ use crate::AppState;
+ 
+ /// The version reported by `GetVersion`: the workspace version from `Cargo.toml`.
+@@ -113,6 +121,109 @@ impl SystemService for System {
+ 			..Default::default()
+ 		}))
+ 	}
++
++	async fn extract_frames(
++		&self,
++		_ctx: RequestContext,
++		request: ServiceRequest<'_, ExtractFramesRequest>,
++	) -> ServiceResult<ExtractFramesResponse> {
++		let request = request.to_owned_message();
++		let id = FileId::new(request.file_id);
++		let path = self.state.files.path(&id).map_err(files_error)?;
++		let probe = self
++			.state
++			.runner
++			.probe(&path, &Limits::timeout(PROBE_TIMEOUT))
++			.await
++			.map_err(|error| {
++				warn!(%error, "cannot probe file for frame extraction");
++				ConnectError::failed_precondition("the file could not be probed")
++			})?;
++		let duration = probe.duration_secs().unwrap_or(0.0);
++		if duration <= 0.0 {
++			return Err(ConnectError::failed_precondition(
++				"the file has no readable duration",
++			));
++		}
++		let interval = (request.interval_seconds > 0.0)
++			.then_some(request.interval_seconds)
++			.unwrap_or(5.0)
++			.clamp(1.0, 60.0);
++		let max_frames = (request.max_frames > 0)
++			.then_some(request.max_frames)
++			.unwrap_or(60)
++			.clamp(1, 120);
++		let width = (request.width > 0)
++			.then_some(request.width)
++			.unwrap_or(640)
++			.clamp(160, 960);
++		let count = ((duration / interval).floor() as i32 + 1).min(max_frames);
++		let step = if count > 1 {
++			(duration - 0.1).max(0.0) / (count - 1) as f64
++		} else {
++			0.0
++		};
++		let path_str = path.to_string_lossy();
++		let mut frames = Vec::with_capacity(count as usize);
++		for i in 0..count {
++			let t = (i as f64 * step)
++				.min((duration - 0.05).max(0.0))
++				.max(0.0);
++			let t_str = format!("{t:.3}");
++			let vf = format!("scale={}:-2", width);
++			let args: Vec<&str> = vec![
++				"-hide_banner",
++				"-loglevel",
++				"error",
++				"-ss",
++				&t_str,
++				"-i",
++				&path_str,
++				"-frames:v",
++				"1",
++				"-vf",
++				&vf,
++				"-q:v",
++				"5",
++				"-f",
++				"image2pipe",
++				"-vcodec",
++				"mjpeg",
++				"-",
++			];
++			match self
++				.state
++				.runner
++				.capture_bytes(Tool::Ffmpeg, &args, &Limits::timeout(FRAME_TIMEOUT))
++				.await
++			{
++				Ok(bytes) if !bytes.is_empty() => frames.push(ExtractedFrame {
++					time_seconds: t,
++					jpeg_base64: base64::engine::general_purpose::STANDARD.encode(bytes),
++				}),
++				Ok(_) => warn!(time = t, "empty frame extracted"),
++				Err(error) => warn!(%error, time = t, "cannot extract frame"),
++			}
++		}
++		Ok(Response::new(ExtractFramesResponse {
++			duration_seconds: duration,
++			frames,
++		}))
++	}
++}
++
++fn files_error(error: files::Error) -> ConnectError {
++	match error {
++		files::Error::InvalidId(_) | files::Error::NotFound => {
++			ConnectError::not_found("file not found")
++		}
++		files::Error::OutsideRoots
++		| files::Error::PathsNotAccepted
++		| files::Error::NotAbsolute => {
++			ConnectError::permission_denied("the path is outside the media roots")
++		}
++		other => ConnectError::invalid_argument(other.to_string()),
++	}
+ }
+ 
+ fn settings_to_proto(settings: settings::Settings) -> Settings {
+@@ -132,6 +243,18 @@ fn settings_to_proto(settings: settings::Settings) -> Settings {
+ 				..Default::default()
+ 			})
+ 			.into(),
++		ai_model: settings
++			.ai_model
++			.map(|ai| AiModelSetting {
++				base_url: ai.base_url,
++				api_key: ai.api_key,
++				model: ai.model,
++				timeout_seconds: ai.timeout_seconds,
++				frame_interval_seconds: ai.frame_interval_seconds,
++				max_frames: ai.max_frames,
++				..Default::default()
++			})
++			.into(),
+ 		..Default::default()
+ 	}
+ }
+@@ -153,6 +276,14 @@ fn settings_from_proto(settings: Settings) -> settings::Settings {
+ 				light_variant: theme.light_variant,
+ 				dark_variant: theme.dark_variant,
+ 			}),
++		ai_model: settings.ai_model.into_option().map(|ai| settings::AiModelSetting {
++			base_url: ai.base_url,
++			api_key: ai.api_key,
++			model: ai.model,
++			timeout_seconds: ai.timeout_seconds,
++			frame_interval_seconds: ai.frame_interval_seconds,
++			max_frames: ai.max_frames,
++		}),
+ 	}
+ }
+ 
+diff --git a/web/locales/en.json b/web/locales/en.json
+index 001af67..1b30b61 100644
+--- a/web/locales/en.json
++++ b/web/locales/en.json
+@@ -193,10 +193,29 @@
+ 			"saveError": "The theme could not be saved on the server; it is kept in this browser only.",
+ 			"tabs": {
+ 				"appearance": "Appearance",
++				"ai": "AI model",
+ 				"help": "Help",
+ 				"about": "About",
+ 				"sbom": "Bill of materials"
+ 			},
++			"ai": {
++				"title": "AI model configuration",
++				"description": "Configure an OpenAI-compatible vision model for Cut → AI highlights. Alibaba Cloud Bailian qwen3-vl-plus is recommended.",
++				"privacy": "Note: sampled frames are sent to your configured model provider and billed by usage; the API key is stored in plain text in local settings.json.",
++				"presets": "Quick presets",
++				"baseUrl": "API Base URL",
++				"apiKey": "API Key",
++				"showKey": "Show",
++				"hideKey": "Hide",
++				"model": "Vision model name",
++				"interval": "Frame interval (s)",
++				"maxFrames": "Maximum frames",
++				"timeout": "Request timeout (s)",
++				"save": "Save",
++				"test": "Test connection",
++				"saved": "Saved",
++				"testOk": "Connection OK: {reply}"
++			},
+ 			"help": {
+ 				"intro": "What each screen is for, in the order of the navigation rail. Nothing is re-encoded unless a screen says so: streams are copied as they are.",
+ 				"screens": {
+@@ -757,6 +776,14 @@
+ 		}
+ 	},
+ 	"cut": {
++		"ai": {
++			"start": "AI highlights",
++			"cancel": "Cancel analysis",
++			"extracting": "Sampling frames…",
++			"analyzing": "AI analysis ({done}/{total} batches)…",
++			"applied": "Created {n} highlight segments; refine them below before exporting.",
++			"empty": "No clear highlights found. Try a smaller frame interval or a stronger vision model."
++		},
+ 		"status": {
+ 			"idle": "",
+ 			"loading": "Loading the project…",
+diff --git a/web/src/core/components/SettingsAiModel.vue b/web/src/core/components/SettingsAiModel.vue
+new file mode 100644
+index 0000000..09269e9
+--- /dev/null
++++ b/web/src/core/components/SettingsAiModel.vue
+@@ -0,0 +1,206 @@
++<script setup lang="ts">
++import { type AppError, toAppError } from "~/core/libs/errors";
++import { useRpcClient } from "~/core/libs/rpc";
++import { testAiConnection, type AiModelSettings } from "~/features/cut/lib/aiClip";
++import { SystemService } from "~/generated/muxmultitool/system/v1/system_pb";
++
++/**
++ * OpenAI-compatible vision model settings, stored in `settings.json` on the
++ * server (plain text on desktop, as agreed). Used by Cut → AI highlights.
++ */
++const { t } = useI18n();
++const client = useRpcClient(SystemService);
++
++const PRESETS = [
++	{
++		name: "阿里云百炼 · qwen3-vl-plus（推荐）",
++		baseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1",
++		model: "qwen3-vl-plus"
++	},
++	{
++		name: "智谱 · glm-5.3-flash",
++		baseUrl: "https://open.bigmodel.cn/api/paas/v4",
++		model: "glm-5.3-flash"
++	},
++	{
++		name: "硅基流动 · Qwen3-VL-8B",
++		baseUrl: "https://api.siliconflow.cn/v1",
++		model: "Qwen/Qwen3-VL-8B-Instruct"
++	}
++] as const;
++
++const form = ref<AiModelSettings>({
++	baseUrl: "",
++	apiKey: "",
++	model: "",
++	timeoutSeconds: 60,
++	frameIntervalSeconds: 5,
++	maxFrames: 60
++});
++const busy = ref(false);
++const showKey = ref(false);
++const saved = ref(false);
++const testResult = ref("");
++const error = ref<AppError>();
++
++onMounted(async () => {
++	try {
++		const response = await client.getSettings({});
++		const ai = response.settings?.aiModel;
++		if (ai) {
++			form.value = {
++				baseUrl: ai.baseUrl ?? "",
++				apiKey: ai.apiKey ?? "",
++				model: ai.model ?? "",
++				timeoutSeconds: ai.timeoutSeconds || 60,
++				frameIntervalSeconds: ai.frameIntervalSeconds || 5,
++				maxFrames: ai.maxFrames || 60
++			};
++		}
++	} catch (cause) {
++		error.value = toAppError(cause);
++	}
++});
++
++function applyPreset(preset: (typeof PRESETS)[number]): void {
++	form.value.baseUrl = preset.baseUrl;
++	form.value.model = preset.model;
++	saved.value = false;
++	testResult.value = "";
++}
++
++async function save(): Promise<void> {
++	busy.value = true;
++	error.value = undefined;
++	testResult.value = "";
++	try {
++		await client.updateSettings({ settings: { aiModel: { ...form.value } } });
++		saved.value = true;
++	} catch (cause) {
++		error.value = toAppError(cause);
++	} finally {
++		busy.value = false;
++	}
++}
++
++async function test(): Promise<void> {
++	busy.value = true;
++	error.value = undefined;
++	testResult.value = "";
++	try {
++		const reply = await testAiConnection(form.value);
++		testResult.value = t("pages.settings.ai.testOk", { reply });
++	} catch (cause) {
++		error.value = toAppError(cause);
++	} finally {
++		busy.value = false;
++	}
++}
++</script>
++
++<template>
++	<div class="max-w-2xl space-y-6">
++		<div>
++			<h3 class="font-bold">{{ t("pages.settings.ai.title") }}</h3>
++			<p class="mt-1 text-sm text-muted">{{ t("pages.settings.ai.description") }}</p>
++			<p class="mt-1 text-xs text-warning">{{ t("pages.settings.ai.privacy") }}</p>
++		</div>
++
++		<div class="space-y-2">
++			<p class="text-sm font-bold">{{ t("pages.settings.ai.presets") }}</p>
++			<div class="flex flex-wrap gap-2">
++				<button
++					v-for="preset in PRESETS"
++					:key="preset.name"
++					type="button"
++					class="rounded-md border border-border px-2.5 py-1.5 text-xs hover:bg-surface-sunken focus-visible:outline-2 focus-visible:outline-accent"
++					@click="applyPreset(preset)"
++				>
++					{{ preset.name }}
++				</button>
++			</div>
++		</div>
++
++		<div class="grid gap-4">
++			<label class="flex flex-col gap-1 text-sm">
++				{{ t("pages.settings.ai.baseUrl") }}
++				<input
++					v-model="form.baseUrl"
++					type="text"
++					class="rounded-md border border-border bg-surface px-2 py-1.5 font-mono text-xs"
++					spellcheck="false"
++					:placeholder="PRESETS[0].baseUrl"
++				/>
++			</label>
++
++			<label class="flex flex-col gap-1 text-sm">
++				{{ t("pages.settings.ai.apiKey") }}
++				<div class="flex items-stretch gap-1">
++					<input
++						v-model="form.apiKey"
++						:type="showKey ? 'text' : 'password'"
++						class="min-w-0 flex-1 rounded-md border border-border bg-surface px-2 py-1.5 font-mono text-xs"
++						autocomplete="off"
++						spellcheck="false"
++					/>
++					<button
++						type="button"
++						class="shrink-0 rounded-md border border-border px-2 py-1.5 text-xs hover:bg-surface-sunken"
++						@click="showKey = !showKey"
++					>
++						{{ showKey ? t("pages.settings.ai.hideKey") : t("pages.settings.ai.showKey") }}
++					</button>
++				</div>
++			</label>
++
++			<label class="flex flex-col gap-1 text-sm">
++				{{ t("pages.settings.ai.model") }}
++				<input
++					v-model="form.model"
++					type="text"
++					class="rounded-md border border-border bg-surface px-2 py-1.5 font-mono text-xs"
++					spellcheck="false"
++					:placeholder="PRESETS[0].model"
++				/>
++			</label>
++
++			<div class="grid gap-3 sm:grid-cols-3">
++				<label class="flex flex-col gap-1 text-sm">
++					{{ t("pages.settings.ai.interval") }}
++					<input v-model.number="form.frameIntervalSeconds" type="number" min="1" max="60" class="rounded-md border border-border bg-surface px-2 py-1.5 text-xs" />
++				</label>
++				<label class="flex flex-col gap-1 text-sm">
++					{{ t("pages.settings.ai.maxFrames") }}
++					<input v-model.number="form.maxFrames" type="number" min="1" max="120" class="rounded-md border border-border bg-surface px-2 py-1.5 text-xs" />
++				</label>
++				<label class="flex flex-col gap-1 text-sm">
++					{{ t("pages.settings.ai.timeout") }}
++					<input v-model.number="form.timeoutSeconds" type="number" min="10" max="600" class="rounded-md border border-border bg-surface px-2 py-1.5 text-xs" />
++				</label>
++			</div>
++		</div>
++
++		<div class="flex flex-wrap items-center gap-3">
++			<button
++				type="button"
++				class="rounded-md bg-accent px-4 py-1.5 text-sm text-on-accent disabled:opacity-50"
++				:disabled="busy"
++				@click="save"
++			>
++				{{ t("pages.settings.ai.save") }}
++			</button>
++			<button
++				type="button"
++				class="rounded-md border border-border px-4 py-1.5 text-sm hover:bg-surface-sunken disabled:opacity-50"
++				:disabled="busy"
++				@click="test"
++			>
++				{{ t("pages.settings.ai.test") }}
++			</button>
++			<span v-if="saved" class="text-sm text-muted" role="status">{{ t("pages.settings.ai.saved") }}</span>
++			<span v-if="testResult" class="text-sm text-muted" role="status">{{ testResult }}</span>
++		</div>
++
++		<ErrorPanel v-if="error" :error="error" />
++	</div>
++</template>
+diff --git a/web/src/core/libs/navigation.ts b/web/src/core/libs/navigation.ts
+index 55fe986..2f4da70 100644
+--- a/web/src/core/libs/navigation.ts
++++ b/web/src/core/libs/navigation.ts
+@@ -26,7 +26,7 @@ export function navNameForPath(path: string): NavName | undefined {
+ }
+ 
+ /** The tabs of the Settings screen, in order. Each has a label under `pages.settings.tabs.` in the locale. */
+-export const SETTINGS_TABS = ["appearance", "help", "about", "sbom"] as const;
++export const SETTINGS_TABS = ["appearance", "ai", "help", "about", "sbom"] as const;
+ 
+ export type SettingsTab = (typeof SETTINGS_TABS)[number];
+ 
+diff --git a/web/src/features/cut/lib/aiClip.ts b/web/src/features/cut/lib/aiClip.ts
+new file mode 100644
+index 0000000..2dcf137
+--- /dev/null
++++ b/web/src/features/cut/lib/aiClip.ts
+@@ -0,0 +1,262 @@
++/**
++ * AI highlight detection over video frames, using an OpenAI-compatible vision
++ * chat completions endpoint configured by the user in Settings → AI model.
++ *
++ * The backend samples frames (`ExtractFrames`); this module sends them in small
++ * batches to the model and turns the returned timestamps into cut segments.
++ * It never logs or persists the API key beyond the settings store.
++ */
++
++export interface AiModelSettings {
++	baseUrl: string;
++	apiKey: string;
++	model: string;
++	timeoutSeconds: number;
++	frameIntervalSeconds: number;
++	maxFrames: number;
++}
++
++export interface AiFrame {
++	timeSeconds: number;
++	jpegBase64: string;
++}
++
++export interface FrameExtractor {
++	(request: {
++		fileId: string;
++		intervalSeconds?: number;
++		maxFrames?: number;
++		width?: number;
++	}): Promise<{ durationSeconds: number; frames: AiFrame[] }>;
++}
++
++export interface AiHighlight {
++	start: number;
++	end: number;
++	reason: string;
++}
++
++export type AiProgress = (stage: "extract" | "analyze", done: number, total: number) => void;
++
++const BATCH_SIZE = 6;
++const MAX_HIGHLIGHTS = 20;
++
++/** Sends one chat completion request to the configured OpenAI-compatible endpoint. */
++async function postChat(
++	settings: AiModelSettings,
++	body: unknown,
++	signal?: AbortSignal
++): Promise<string> {
++	const base = settings.baseUrl.trim().replace(/\/+$/, "");
++	const apiKey = settings.apiKey.trim();
++	const model = settings.model.trim();
++	if (base === "" || apiKey === "" || model === "") {
++		throw new Error("请先在「设置 → AI 模型」填写 Base URL、API Key 和模型名");
++	}
++	const timeoutMs = Math.max(10, settings.timeoutSeconds || 60) * 1000;
++	const controller = new AbortController();
++	const onAbort = () => controller.abort();
++	signal?.addEventListener("abort", onAbort, { once: true });
++	const timer = setTimeout(() => controller.abort(), timeoutMs);
++	try {
++		const response = await fetch(`${base}/chat/completions`, {
++			method: "POST",
++			headers: {
++				"Content-Type": "application/json",
++				Authorization: `Bearer ${apiKey}`
++			},
++			body: JSON.stringify(body),
++			signal: controller.signal
++		});
++		if (!response.ok) {
++			const detail = await response.text().catch(() => "");
++			let message = "";
++			try {
++				const parsed = JSON.parse(detail) as { error?: { message?: string } };
++				message = parsed.error?.message ?? "";
++			} catch {
++				// Not a JSON error body; keep the raw text below.
++			}
++			if (response.status === 401) {
++				throw new Error("API Key 无效或无权访问该模型（HTTP 401）");
++			}
++			if (response.status === 403) {
++				throw new Error("模型权限不足，请确认账号已开通该视觉模型（HTTP 403）");
++			}
++			if (response.status === 429) {
++				throw new Error("请求过于频繁或额度不足（HTTP 429）");
++			}
++			throw new Error(
++				`模型请求失败（HTTP ${response.status}）：${message || detail.slice(0, 200)}`
++			);
++		}
++		const json = (await response.json()) as {
++			choices?: { message?: { content?: string } }[];
++		};
++		const content = json.choices?.[0]?.message?.content;
++		if (typeof content !== "string" || content.trim() === "") {
++			throw new Error("模型返回了空内容");
++		}
++		return content;
++	} catch (cause) {
++		if (signal?.aborted) {
++			throw new Error("已取消 AI 分析");
++		}
++		if (cause instanceof DOMException && cause.name === "AbortError") {
++			throw new Error("模型请求超时，可在「设置 → AI 模型」增大超时时间");
++		}
++		throw cause;
++	} finally {
++		clearTimeout(timer);
++		signal?.removeEventListener("abort", onAbort);
++	}
++}
++
++/** Checks that the endpoint, key and model name work with a tiny text request. */
++export async function testAiConnection(
++	settings: AiModelSettings,
++	signal?: AbortSignal
++): Promise<string> {
++	const content = await postChat(
++		settings,
++		{
++			model: settings.model.trim(),
++			max_tokens: 16,
++			messages: [{ role: "user", content: "只回复 OK" }]
++		},
++		signal
++	);
++	return content.trim().slice(0, 100);
++}
++
++/** Parses a model reply into clamped, sorted, non-overlapping highlight ranges. */
++export function parseHighlights(text: string, duration: number): AiHighlight[] {
++	const cleaned = text.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
++	const start = cleaned.indexOf("[");
++	const end = cleaned.lastIndexOf("]");
++	if (start < 0 || end <= start) {
++		throw new Error("模型没有返回 JSON 高光列表，请更换模型或重试");
++	}
++	let data: unknown;
++	try {
++		data = JSON.parse(cleaned.slice(start, end + 1));
++	} catch {
++		throw new Error("模型返回的高光 JSON 格式有误，请重试");
++	}
++	if (!Array.isArray(data)) {
++		throw new Error("模型返回的高光结果不是列表");
++	}
++	const parsed: AiHighlight[] = [];
++	for (const item of data) {
++		if (!item || typeof item !== "object") {
++			continue;
++		}
++		const obj = item as Record<string, unknown>;
++		const rawStart = Number(obj.start ?? obj.startSeconds ?? obj.start_time);
++		const rawEnd = Number(obj.end ?? obj.endSeconds ?? obj.end_time);
++		if (!Number.isFinite(rawStart) || !Number.isFinite(rawEnd)) {
++			continue;
++		}
++		const a = Math.min(Math.max(rawStart, 0), duration);
++		const b = Math.min(Math.max(rawEnd, 0), duration);
++		if (b - a < 0.2) {
++			continue;
++		}
++		parsed.push({
++			start: a,
++			end: b,
++			reason: typeof obj.reason === "string" ? obj.reason.trim().slice(0, 200) : ""
++		});
++	}
++	return mergeHighlights(parsed);
++}
++
++/** Sorts and merges overlapping or nearly adjacent ranges, capped at 20. */
++export function mergeHighlights(items: AiHighlight[]): AiHighlight[] {
++	const sorted = [...items].sort((a, b) => a.start - b.start);
++	const merged: AiHighlight[] = [];
++	for (const item of sorted) {
++		const last = merged.at(-1);
++		if (last && item.start <= last.end + 0.5) {
++			last.end = Math.max(last.end, item.end);
++			if (last.reason === "" && item.reason !== "") {
++				last.reason = item.reason;
++			}
++		} else {
++			merged.push({ ...item });
++		}
++	}
++	return merged.slice(0, MAX_HIGHLIGHTS);
++}
++
++const PROMPT =
++	"你是直播录播剪辑助手。下面按时间顺序给出若干画面帧，每帧前标注了它在视频中的秒数。" +
++	"请只根据画面挑出值得保留的高光片段（精彩表演、明显互动、画面变化或情绪高潮），" +
++	"不要输出空泛的长段，每段长度 2～30 秒，起始与结束时间必须在视频时长范围内。" +
++	"只输出一个 JSON 数组，不要加解释或 Markdown 代码块，格式：" +
++	'[{"start": 12.5, "end": 24.0, "reason": "简短中文理由"}]。' +
++	"若没有明显高光，返回 []。";
++
++/**
++ * Samples frames from `fileId`, sends them in batches to the vision model,
++ * and returns the merged highlight ranges.
++ */
++export async function findAiHighlights(
++	extractFrames: FrameExtractor,
++	fileId: string,
++	settings: AiModelSettings,
++	onProgress: AiProgress,
++	signal?: AbortSignal
++): Promise<AiHighlight[]> {
++	if (signal?.aborted) {
++		throw new Error("已取消 AI 分析");
++	}
++	onProgress("extract", 0, 1);
++	const sampled = await extractFrames({
++		fileId,
++		intervalSeconds: settings.frameIntervalSeconds || 5,
++		maxFrames: settings.maxFrames || 60,
++		width: 640
++	});
++	if (sampled.frames.length === 0) {
++		throw new Error("未能从文件中抽取画面帧");
++	}
++	onProgress("extract", 1, 1);
++
++	const all: AiHighlight[] = [];
++	const batches = Math.ceil(sampled.frames.length / BATCH_SIZE);
++	for (let i = 0; i < batches; i++) {
++		if (signal?.aborted) {
++			throw new Error("已取消 AI 分析");
++		}
++		const part = sampled.frames.slice(i * BATCH_SIZE, (i + 1) * BATCH_SIZE);
++		const content: unknown[] = [
++			{
++				type: "text",
++				text: `视频总时长 ${sampled.durationSeconds.toFixed(1)} 秒。以下是第 ${i + 1}/${batches} 批画面帧：`
++			}
++		];
++		for (const frame of part) {
++			content.push({ type: "text", text: `时间 ${frame.timeSeconds.toFixed(2)} 秒：` });
++			content.push({
++				type: "image_url",
++				image_url: { url: `data:image/jpeg;base64,${frame.jpegBase64}` }
++			});
++		}
++		const reply = await postChat(
++			settings,
++			{
++				model: settings.model.trim(),
++				temperature: 0.2,
++				messages: [
++					{ role: "system", content: PROMPT },
++					{ role: "user", content }
++				]
++			},
++			signal
++		);
++		all.push(...parseHighlights(reply, sampled.durationSeconds));
++		onProgress("analyze", i + 1, batches);
++	}
++	return mergeHighlights(all);
++}
+diff --git a/web/src/pages/cut.vue b/web/src/pages/cut.vue
+index 3cc43dc..2fa0e45 100644
+--- a/web/src/pages/cut.vue
++++ b/web/src/pages/cut.vue
+@@ -1,5 +1,6 @@
+ <script setup lang="ts">
+ import { type AppError, toAppError } from "~/core/libs/errors";
++import { findAiHighlights, type AiHighlight, type AiModelSettings } from "~/features/cut/lib/aiClip";
+ import { entriesForPicked } from "~/core/libs/pickedFiles";
+ import { useRpcClient } from "~/core/libs/rpc";
+ import { isTypingTarget } from "~/core/libs/shortcuts";
+@@ -26,6 +27,7 @@ import type { PlayerRange } from "~/features/player/lib/range";
+ import { CutExport, CutMode, SegmentMode, SourceStatus } from "~/generated/muxmultitool/cut/v1/cut_pb";
+ import { FilesService, StreamType } from "~/generated/muxmultitool/files/v1/files_pb";
+ import { JobsService } from "~/generated/muxmultitool/jobs/v1/jobs_pb";
++import { SystemService } from "~/generated/muxmultitool/system/v1/system_pb";
+ 
+ import type CutTimeline from "~/features/cut/components/CutTimeline.vue";
+ import type PlayerView from "~/features/player/components/PlayerView.vue";
+@@ -42,6 +44,7 @@ const router = useRouter();
+ const picker = useFilePicker();
+ const filesClient = useRpcClient(FilesService);
+ const jobsClient = useRpcClient(JobsService);
++const systemClient = useRpcClient(SystemService);
+ 
+ const fileId = computed(() => (typeof route.query.file === "string" && route.query.file !== "" ? route.query.file : undefined));
+ const player = useTemplateRef<InstanceType<typeof PlayerView>>("player");
+@@ -170,6 +173,65 @@ function seek(seconds: number): void {
+ 	currentTime.value = seconds;
+ }
+ 
++// AI highlight detection: sample frames on the server, ask the configured vision model, apply as segments
++const aiRunning = ref(false);
++const aiProgress = ref("");
++const aiError = ref<AppError>();
++const aiResult = ref<AiHighlight[]>([]);
++let aiAbort: AbortController | undefined;
++async function runAiHighlights(): Promise<void> {
++	if (!fileId.value || aiRunning.value) {
++		return;
++	}
++	aiRunning.value = true;
++	aiError.value = undefined;
++	aiProgress.value = "";
++	aiResult.value = [];
++	aiAbort = new AbortController();
++	try {
++		const response = await systemClient.getSettings({});
++		const ai = response.settings?.aiModel;
++		const settings: AiModelSettings = {
++			baseUrl: ai?.baseUrl ?? "",
++			apiKey: ai?.apiKey ?? "",
++			model: ai?.model ?? "",
++			timeoutSeconds: ai?.timeoutSeconds || 60,
++			frameIntervalSeconds: ai?.frameIntervalSeconds || 5,
++			maxFrames: ai?.maxFrames || 60
++		};
++		const highlights = await findAiHighlights(
++			(req) => systemClient.extractFrames(req),
++			fileId.value,
++			settings,
++			(stage, done, total) => {
++				aiProgress.value =
++					stage === "extract" ? t("cut.ai.extracting") : t("cut.ai.analyzing", { done, total });
++			},
++			aiAbort.signal
++		);
++		aiResult.value = highlights;
++		if (highlights.length === 0) {
++			aiProgress.value = t("cut.ai.empty");
++			return;
++		}
++		setSegments(highlights.map((highlight, index) => ({
++			id: index + 1,
++			start: highlight.start,
++			end: highlight.end
++		})));
++		selectedId.value = undefined;
++		aiProgress.value = t("cut.ai.applied", { n: highlights.length });
++	} catch (cause) {
++		aiError.value = toAppError(cause);
++	} finally {
++		aiRunning.value = false;
++		aiAbort = undefined;
++	}
++}
++function cancelAiHighlights(): void {
++	aiAbort?.abort();
++}
++
+ function run(action: TimelineAction): void {
+ 	switch (action) {
+ 		case "undo":
+@@ -362,7 +424,34 @@ const toolButton =
+ 
+ 			<div class="grid gap-6 lg:grid-cols-[minmax(0,3fr)_minmax(18rem,2fr)]">
+ 				<section class="flex flex-col gap-2" :aria-label="t('cut.segments.title')">
+-					<h3 class="font-bold">{{ t("cut.segments.title") }}</h3>
++					<div class="flex items-center justify-between gap-2">
++						<h3 class="font-bold">{{ t("cut.segments.title") }}</h3>
++						<button
++							v-if="!aiRunning"
++							type="button"
++							class="rounded-md border border-border px-2.5 py-1 text-xs hover:bg-surface-sunken focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50"
++							:disabled="!fileId"
++							@click="runAiHighlights"
++						>
++							{{ t("cut.ai.start") }}
++						</button>
++						<button
++							v-else
++							type="button"
++							class="rounded-md border border-border px-2.5 py-1 text-xs hover:bg-surface-sunken"
++							@click="cancelAiHighlights"
++						>
++							{{ t("cut.ai.cancel") }}
++						</button>
++					</div>
++					<p v-if="aiProgress" class="text-xs text-muted">{{ aiProgress }}</p>
++					<ErrorPanel v-if="aiError" :error="aiError" />
++					<ul v-if="aiResult.length > 0" class="flex flex-col gap-0.5 text-xs text-muted">
++						<li v-for="(item, index) in aiResult" :key="index">
++							{{ formatTimecode(item.start) }} – {{ formatTimecode(item.end) }}
++							<span v-if="item.reason"> · {{ item.reason }}</span>
++						</li>
++					</ul>
+ 					<CutSegmentTable
+ 						v-model:selected-id="selectedId"
+ 						:segments="state.segments"
+diff --git a/web/src/pages/settings.vue b/web/src/pages/settings.vue
+index d67999b..a95b401 100644
+--- a/web/src/pages/settings.vue
++++ b/web/src/pages/settings.vue
+@@ -62,6 +62,10 @@ const tab = computed({
+ 				</div>
+ 			</RekaTabsContent>
+ 
++			<RekaTabsContent value="ai" class="mt-6">
++				<SettingsAiModel />
++			</RekaTabsContent>
++
+ 			<RekaTabsContent value="help" class="mt-6">
+ 				<SettingsHelp />
+ 			</RekaTabsContent>

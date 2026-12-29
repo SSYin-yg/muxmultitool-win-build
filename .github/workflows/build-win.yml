@@ -1,5 +1,8 @@
 name: Build MuxMultiTool Windows x64 exe
 
+# 发布约定：所有问题解决并验证后才允许构建 exe；
+# 本工作流只构建并上传 artifact，不自动发布 Release，
+# 需等用户明确确认可发行后再将问题清单与交付文件发布到 Releases。
 on:
   workflow_dispatch:
 
@@ -99,6 +102,9 @@ jobs:
       - name: Make player preview responsive
         shell: bash
         run: git apply --ignore-whitespace .zh-assets/player-responsive.patch
+      - name: Add AI highlight detection and model API settings
+        shell: bash
+        run: git apply --ignore-whitespace .zh-assets/ai-clip.patch
       - name: Install pinned Rust toolchain
         shell: bash
         run: rustup toolchain install && rustup show active-toolchain
@@ -128,13 +134,3 @@ jobs:
           name: muxmultitool-win-x64-zh-setup
           path: target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe
           if-no-files-found: error
-      - name: Publish installer to Release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: muxmultitool-win-x64-zh
-          name: MuxMultiTool Windows x64 中文版
-          body: 基于 Jogai/MuxMultiTool master 构建的 Windows x64 简体中文安装包（未签名，SmartScreen 会提示未知发布者）。
-          files: target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe
-          make_latest: true
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

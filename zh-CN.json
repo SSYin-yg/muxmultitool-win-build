@@ -193,9 +193,28 @@
 			"saveError": "主题无法保存到服务端，仅保存在当前浏览器中。",
 			"tabs": {
 				"appearance": "外观",
+				"ai": "AI 模型",
 				"help": "帮助",
 				"about": "关于",
 				"sbom": "依赖清单"
+			},
+			"ai": {
+				"title": "AI 模型配置",
+				"description": "配置 OpenAI 兼容的视觉模型接口，用于「切片 → AI 找高光」。推荐阿里云百炼 qwen3-vl-plus，国内可直连。",
+				"privacy": "注意：抽帧画面会发送到你填写的模型服务并按量计费；API Key 以明文保存在本机 settings.json，请勿共享该目录。",
+				"presets": "快速预设",
+				"baseUrl": "API Base URL",
+				"apiKey": "API Key",
+				"showKey": "显示",
+				"hideKey": "隐藏",
+				"model": "视觉模型名称",
+				"interval": "抽帧间隔（秒）",
+				"maxFrames": "最多帧数",
+				"timeout": "请求超时（秒）",
+				"save": "保存",
+				"test": "测试连接",
+				"saved": "已保存",
+				"testOk": "连接成功：{reply}"
 			},
 			"help": {
 				"intro": "按左侧导航栏顺序介绍各页面用途。除非页面明确说明，否则不会重新编码：流一律原样复制。",
@@ -757,6 +776,14 @@
 		}
 	},
 	"cut": {
+		"ai": {
+			"start": "AI 找高光",
+			"cancel": "取消分析",
+			"extracting": "正在抽取画面帧…",
+			"analyzing": "AI 分析中（{done}/{total} 批）…",
+			"applied": "已生成 {n} 个高光片段，可在下方微调后导出。",
+			"empty": "未识别出明显高光片段，可调整抽帧间隔或换用更强的视觉模型。"
+		},
 		"status": {
 			"idle": "",
 			"loading": "正在加载项目…",
