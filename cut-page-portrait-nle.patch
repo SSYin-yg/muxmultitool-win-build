@@ -1,0 +1,400 @@
+diff --git a/web/locales/en.json b/web/locales/en.json
+index 6937e79..38e2f55 100644
+--- a/web/locales/en.json
++++ b/web/locales/en.json
+@@ -787,7 +787,8 @@
+ 			"analyzing": "AI analysis ({done}/{total} batches)…",
+ 			"applied": "Created {n} highlight segments; refine them below before exporting.",
+ 			"empty": "No clear highlights found. Try a smaller frame interval or a stronger vision model.",
+-			"requirementPlaceholder": "e.g. 20–40s each, high-energy and interactive moments, at most 5 clips"
++			"requirementPlaceholder": "e.g. 20–40s each, high-energy and interactive moments, at most 5 clips",
++			"title": "AI clipping"
+ 		},
+ 		"status": {
+ 			"idle": "",
+diff --git a/web/src/features/player/components/PlayerView.vue b/web/src/features/player/components/PlayerView.vue
+index 74ac5af..9400575 100644
+--- a/web/src/features/player/components/PlayerView.vue
++++ b/web/src/features/player/components/PlayerView.vue
+@@ -24,7 +24,8 @@ import { frameIndex, frameStart } from "../lib/timecode";
+ const {
+ 	fileId,
+ 	keyframes = [],
+-	frameRate: frameRateOverride
++	frameRate: frameRateOverride,
++	editorLayout = false
+ } = defineProps<{
+ 	/** The file, as FilesService names it (or, until it issues ids, its absolute path in a media root). */
+ 	fileId: string;
+@@ -32,6 +33,8 @@ const {
+ 	keyframes?: readonly number[];
+ 	/** Overrides the frame rate from the stream report. */
+ 	frameRate?: number;
++	/** Editor (NLE) layout: the stage fills the space above a slot for host content, with the transport fixed at the bottom. */
++	editorLayout?: boolean;
+ }>();
+ const range = defineModel<PlayerRange>("range", { default: () => ({}) });
+ const emit = defineEmits<{ timeupdate: [seconds: number] }>();
+@@ -77,6 +80,11 @@ function onLoadedMetadata(): void {
+ }
+ const isPortrait = computed(() => (videoAspect.value ?? 16 / 9) < 1);
+ const stageStyle = computed(() => {
++	if (editorLayout) {
++		// Editor layout: the stage fills whatever space the flex column leaves it;
++		// the video's own object-contain keeps the picture centred and un-squashed.
++		return {};
++	}
+ 	const aspect = videoAspect.value ?? 16 / 9;
+ 	// Landscape fills the column up to a wide letterbox; portrait gets a taller
+ 	// budget so the picture is not a thin strip on a short window.
+@@ -323,11 +331,11 @@ watch(
+ 	}
+ );
+ 
+-defineExpose({ seek, play, pause, stepFrames, stepKeyframes, run, currentTime: readonly(currentTime), paused: readonly(paused) });
++defineExpose({ seek, play, pause, stepFrames, stepKeyframes, run, currentTime: readonly(currentTime), paused: readonly(paused), isPortrait });
+ </script>
+ 
+ <template>
+-	<section class="flex min-w-0 flex-col gap-2" :class="playerClass">
++	<section class="flex min-w-0 flex-col gap-2" :class="[playerClass, { 'player-editor': editorLayout }]">
+ 		<header class="flex flex-wrap items-center gap-2 text-sm">
+ 			<span class="text-muted">{{ t(`player.mode.${modeKey}`) }}</span>
+ 			<span v-if="engine" class="text-xs text-muted">
+@@ -369,9 +377,56 @@ defineExpose({ seek, play, pause, stepFrames, stepKeyframes, run, currentTime: r
+ 			</div>
+ 		</header>
+ 
+-		<!-- Landscape: picture first, transport under it. Portrait: picture and
+-		     transport sit side by side on a wide window, stacked when narrow. -->
+-		<div class="player-body min-w-0" :class="isPortrait ? 'flex flex-col items-center gap-2 lg:flex-row lg:items-start lg:justify-center' : 'flex flex-col gap-2'">
++		<!-- Editor (NLE) layout: the stage fills the space above the host's own
++		     content (a timeline slot), with the transport pinned to the bottom.
++		     Otherwise: landscape stacks picture over transport; portrait puts them
++		     side by side on a wide window, stacked when narrow. -->
++		<template v-if="editorLayout">
++			<div class="stage relative min-h-0 flex-1 overflow-hidden rounded-md @container" :style="stageStyle">
++				<video
++					ref="video"
++					class="size-full object-contain"
++					playsinline
++					preload="auto"
++					@click="run('togglePlay')"
++					@play="onPlay"
++					@pause="onPause"
++					@ended="onEnded"
++					@seeked="sync"
++					@timeupdate="sync"
++					@loadedmetadata="onLoadedMetadata"
++					@volumechange="onVolumeChange"
++				/>
++				<PlayerSubtitleOverlay :cues="shownCues" />
++				<slot name="overlay" />
++				<div
++					v-if="preview.status.value === 'starting' || engine === 'none' || fatal"
++					class="notice absolute inset-0 flex items-center justify-center p-6 text-center text-sm"
++					:class="{ 'notice-opaque': engine === 'none' || fatal }"
++				>
++					<p v-if="engine === 'none'" class="max-w-prose">{{ t("player.engine.none") }}</p>
++					<p v-else-if="fatal" class="max-w-prose">{{ t("player.fatal", { detail: fatal }) }}</p>
++					<p v-else>{{ t("player.starting") }}</p>
++				</div>
++			</div>
++			<!-- Host content between the picture and the transport (e.g. the cut timeline) -->
++			<slot name="editor-middle" />
++			<PlayerTransport
++				class="player-transport w-full shrink-0"
++				:paused="paused"
++				:current-time="displayTime"
++				:duration="duration"
++				:frame-rate="frameRate"
++				:has-keyframes="keyframes.length > 0"
++				:range="range"
++				:loop="loop"
++				:playing-range="playingRange"
++				@action="run"
++				@seek="seek"
++				@clear-range="range = {}"
++			/>
++		</template>
++		<div v-else class="player-body min-w-0" :class="isPortrait ? 'flex flex-col items-center gap-2 lg:flex-row lg:items-start lg:justify-center' : 'flex flex-col gap-2'">
+ 			<div class="stage relative mx-auto overflow-hidden rounded-md @container" :style="stageStyle">
+ 				<video
+ 					ref="video"
+@@ -454,4 +509,18 @@ defineExpose({ seek, play, pause, stepFrames, stepKeyframes, run, currentTime: r
+ .player-landscape .player-transport {
+ 	width: 100%;
+ }
++/* Editor (NLE) layout: the section is a full-height flex column, the stage
++   grows to fill the space above the host slot, and the transport stays pinned
++   to the bottom. */
++.player-editor {
++	gap: 0;
++}
++.player-editor > header {
++	flex-shrink: 0;
++	padding: 0 0 0.25rem;
++}
++.player-editor .stage {
++	background: #000;
++	border-radius: 0.375rem;
++}
+ </style>
+diff --git a/web/src/pages/cut.vue b/web/src/pages/cut.vue
+index dcc25f6..a218041 100644
+--- a/web/src/pages/cut.vue
++++ b/web/src/pages/cut.vue
+@@ -3,6 +3,7 @@ import { type AppError, toAppError } from "~/core/libs/errors";
+ import { findAiHighlights, type AiHighlight, type AiModelSettings } from "~/features/cut/lib/aiClip";
+ import { entriesForPicked } from "~/core/libs/pickedFiles";
+ import { useRpcClient } from "~/core/libs/rpc";
++import { formatTimecode } from "~/core/libs/format";
+ import { isTypingTarget } from "~/core/libs/shortcuts";
+ import { useCutPlan } from "~/features/cut/composables/useCutPlan";
+ import { useCutProject } from "~/features/cut/composables/useCutProject";
+@@ -74,6 +75,11 @@ watch(audioStreams, (list) => {
+ 		audioIndex.value = list[0]?.index;
+ 	}
+ });
++/** Portrait video (height > width) gets the NLE-style cut layout; landscape keeps the standard stack. */
++const isPortraitVideo = computed(() => {
++	const video = streams.report.value?.streams.find((s) => s.type === StreamType.VIDEO);
++	return !!(video && video.height > 0 && video.width > 0 && video.height > video.width);
++});
+ const thumbnails = useThumbnails(fileId);
+ const waveform = useWaveform(fileId, audioIndex, () =>
+ 	visible.value ? { from: visible.value.from, to: visible.value.to, peakCount: visible.value.width } : undefined
+@@ -333,7 +339,232 @@ const toolButton =
+ </script>
+ 
+ <template>
+-	<section class="flex min-w-0 flex-col gap-4 p-4 sm:p-6">
++	<!-- Portrait video: NLE-style cut layout (sidebar + preview + timeline + transport) -->
++	<section v-if="fileId && isPortraitVideo" class="flex h-full min-h-0 overflow-hidden">
++		<!-- Left sidebar: AI, segments, settings -->
++		<aside class="flex w-80 shrink-0 flex-col gap-3 overflow-y-auto border-r border-border p-3">
++			<!-- Save/load feedback -->
++			<ErrorPanel v-if="error" :error="error" />
++			<div v-if="project.error.value" class="flex flex-col gap-2">
++				<ErrorPanel :error="project.error.value" />
++				<div class="flex flex-wrap gap-2">
++					<button
++						type="button"
++						class="rounded-md border border-border bg-surface px-2 py-1 text-xs hover:bg-surface-sunken focus-visible:outline-2 focus-visible:outline-accent"
++						@click="project.retry()"
++					>
++						{{ t("cut.status.retry") }}
++					</button>
++					<button
++						v-if="!project.project.value"
++						type="button"
++						class="rounded-md border border-border bg-surface px-2 py-1 text-xs hover:bg-surface-sunken focus-visible:outline-2 focus-visible:outline-accent"
++						@click="project.startFresh()"
++					>
++						{{ t("cut.status.startFresh") }}
++					</button>
++				</div>
++			</div>
++			<p
++				v-if="sourceNotice === 'missing'"
++				class="rounded-md border border-warning bg-surface-sunken p-2 text-xs text-warning"
++				role="status"
++			>
++				{{ t("cut.status.missing") }}
++			</p>
++			<p
++				v-else-if="sourceNotice === 'changed'"
++				class="rounded-md border border-warning bg-surface-sunken p-2 text-xs text-warning"
++				role="status"
++			>
++				{{ t("cut.status.changed") }}
++			</p>
++
++			<!-- AI highlights -->
++			<section class="flex flex-col gap-1.5">
++				<div class="flex items-center justify-between gap-2">
++					<h3 class="text-sm font-bold">{{ t("cut.ai.title") }}</h3>
++					<button
++						v-if="!aiRunning"
++						type="button"
++						class="rounded-md border border-border px-2 py-0.5 text-xs hover:bg-surface-sunken focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50"
++						:disabled="!fileId"
++						@click="runAiHighlights"
++					>
++						{{ t("cut.ai.start") }}
++					</button>
++					<button
++						v-else
++						type="button"
++						class="rounded-md border border-border px-2 py-0.5 text-xs hover:bg-surface-sunken"
++						@click="cancelAiHighlights"
++					>
++						{{ t("cut.ai.cancel") }}
++					</button>
++				</div>
++				<textarea
++					v-model="aiRequirement"
++					rows="2"
++					class="w-full rounded-md border border-border bg-surface-sunken px-2 py-1 text-xs focus-visible:outline-2 focus-visible:outline-accent"
++					:placeholder="t('cut.ai.requirementPlaceholder')"
++					:disabled="aiRunning"
++				/>
++				<p v-if="aiProgress" class="text-xs text-muted">{{ aiProgress }}</p>
++				<ErrorPanel v-if="aiError" :error="aiError" />
++				<ul v-if="aiResult.length > 0" class="flex flex-col gap-0.5 text-xs text-muted">
++					<li v-for="(item, index) in aiResult" :key="index">
++						{{ formatTimecode(item.start) }} – {{ formatTimecode(item.end) }}
++						<span v-if="item.reason"> · {{ item.reason }}</span>
++					</li>
++				</ul>
++			</section>
++
++			<!-- Segments table -->
++			<section class="flex min-h-0 flex-1 flex-col gap-1.5">
++				<h3 class="text-sm font-bold">{{ t("cut.segments.title") }}</h3>
++				<div class="min-w-0 overflow-x-auto">
++					<CutSegmentTable
++						v-model:selected-id="selectedId"
++						:segments="state.segments"
++						:duration="duration"
++						:file-id="fileId"
++						@remove="remove"
++						@seek="seek"
++						@times="(id, start, end) => setSegments(setSegmentTimes(state.segments, id, start, end))"
++					/>
++				</div>
++			</section>
++
++			<!-- Analysis errors -->
++			<ErrorPanel v-if="keyframes.error.value" :error="keyframes.error.value" />
++			<ErrorPanel v-else-if="thumbnails.error.value" :error="thumbnails.error.value" />
++			<ErrorPanel v-else-if="waveform.error.value" :error="waveform.error.value" />
++
++			<!-- Settings / export -->
++			<CutSettings
++				class="min-w-0"
++				:state="state"
++				:duration="duration"
++				:smart="smart.check.value"
++				:smart-checking="smart.checking.value"
++				:plan="plan.plan.value"
++				:planning="plan.planning.value"
++				:plan-error="plan.error.value"
++				:output="output"
++				:source-path="project.sourcePath.value"
++				:submitting="submitting"
++				:submitted="submitted"
++				@update:segment-mode="commit({ segmentMode: $event })"
++				@update:cut-mode="commit({ cutMode: $event })"
++				@update:export="setExport"
++				@update:output="output = $event"
++				@split="splitOpen = true"
++				@export="exportCut"
++			/>
++		</aside>
++
++		<!-- Main area: toolbar + player + timeline + transport -->
++		<div class="flex min-w-0 flex-1 flex-col">
++			<!-- Compact header bar -->
++			<header class="flex shrink-0 flex-wrap items-center gap-2 border-b border-border px-3 py-1.5">
++				<button
++					type="button"
++					class="rounded-md bg-accent px-2.5 py-1 text-xs text-on-accent focus-visible:outline-2 focus-visible:outline-accent"
++					@click="openFile"
++				>
++					{{ t("pages.cut.open") }}
++				</button>
++				<span class="min-w-0 flex-1 truncate font-mono text-xs text-muted" :title="project.sourcePath.value || fileId">
++					{{ project.sourcePath.value || fileId }}
++				</span>
++				<span
++					class="text-xs"
++					:class="statusKey === 'error' || statusKey === 'loadError' ? 'font-medium text-danger' : 'text-muted'"
++					role="status"
++					aria-live="polite"
++				>
++					{{ t(`cut.status.${statusKey}`) }}
++				</span>
++			</header>
++
++			<!-- Edit toolbar -->
++			<div class="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-border px-2 py-1">
++				<ShellTooltip :text="t('cut.actions.undoHint')">
++					<button type="button" :class="toolButton" :disabled="!project.canUndo.value" @click="run('undo')">
++						<i-ph-arrow-counter-clockwise class="size-4" aria-hidden="true" />
++					</button>
++				</ShellTooltip>
++				<ShellTooltip :text="t('cut.actions.redoHint')">
++					<button type="button" :class="toolButton" :disabled="!project.canRedo.value" @click="run('redo')">
++						<i-ph-arrow-clockwise class="size-4" aria-hidden="true" />
++					</button>
++				</ShellTooltip>
++				<span class="mx-0.5 h-4 w-px bg-border" aria-hidden="true" />
++				<ShellTooltip :text="t('cut.actions.addHint')">
++					<button type="button" :class="toolButton" :disabled="!(duration > 0)" @click="run('addSegment')">
++						<i-ph-plus class="size-4" aria-hidden="true" />
++						{{ range.start !== undefined && range.end !== undefined ? t("cut.actions.addRange") : t("cut.actions.add") }}
++					</button>
++				</ShellTooltip>
++				<ShellTooltip :text="t('cut.actions.splitHint')">
++					<button type="button" :class="toolButton" :disabled="!segmentAt(state.segments, currentTime)" @click="run('splitAtPlayhead')">
++						<i-ph-scissors class="size-4" aria-hidden="true" />
++					</button>
++				</ShellTooltip>
++				<ShellTooltip :text="t('cut.actions.deleteHint')">
++					<button type="button" :class="toolButton" :disabled="!selected" @click="run('deleteSegment')">
++						<i-ph-trash class="size-4" aria-hidden="true" />
++					</button>
++				</ShellTooltip>
++				<ShellIconButton class="ml-auto" :label="t('cut.shortcuts.open')" @click="shortcutsOpen = true">
++					<i-ph-keyboard />
++				</ShellIconButton>
++			</div>
++
++			<!-- PlayerView in editor mode: stage fills the space, timeline in the middle slot, transport pinned to the bottom -->
++			<PlayerView
++				ref="player"
++				:key="fileId"
++				editor-layout
++				v-model:range="range"
++				:file-id="fileId"
++				:keyframes="keyframes.times.value"
++				class="min-h-0 flex-1"
++				@timeupdate="currentTime = $event"
++			>
++				<template #editor-middle>
++					<div class="shrink-0 border-t border-border" style="height: 15rem">
++						<CutTimeline
++							ref="timeline"
++							v-model:selected-id="selectedId"
++							v-model:audio-index="audioIndex"
++							:duration="duration"
++							:frame-rate="frameRate"
++							:current-time="currentTime"
++							:segments="state.segments"
++							:remove-mode="state.segmentMode === SegmentMode.REMOVE"
++							:keyframes="keyframes.times.value"
++							:keyframes-loading="keyframes.loading.value"
++							:sheet="thumbnails.sheet.value"
++							:sprites-ready="thumbnails.spritesReady.value"
++							:peaks="waveform.peaks.value"
++							:audio-streams="audioStreams"
++							@seek="seek"
++							@create="create"
++							@move="(id, start) => setSegments(moveSegment(state.segments, id, start, duration))"
++							@resize="(id, edge, seconds) => setSegments(resizeSegment(state.segments, id, edge, seconds, duration, minLength))"
++							@visible="visible = $event"
++						/>
++					</div>
++				</template>
++			</PlayerView>
++		</div>
++
++		<CutSplitDialog v-model:open="splitOpen" :file-id="fileId" :output="output" @apply="applySplit" />
++		<CutShortcutsDialog v-model:open="shortcutsOpen" />
++	</section>
++	<!-- Landscape video or no file: standard stacked layout -->
++	<section v-else class="flex min-w-0 flex-col gap-4 p-4 sm:p-6">
+ 		<header class="flex flex-wrap items-center gap-3">
+ 			<h2 class="text-xl font-bold">{{ t("nav.cut") }}</h2>
+ 			<button

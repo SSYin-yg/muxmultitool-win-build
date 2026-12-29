@@ -135,6 +135,9 @@ jobs:
       - name: Wire cut page project feedback and responsive columns
         shell: bash
         run: git apply --ignore-whitespace .zh-assets/cut-page-feedback-layout.patch
+      - name: Add portrait NLE cut layout with sidebar and bottom timeline
+        shell: bash
+        run: git apply --ignore-whitespace .zh-assets/cut-page-portrait-nle.patch
       - name: Install pinned Rust toolchain
         shell: bash
         run: rustup toolchain install && rustup show active-toolchain
