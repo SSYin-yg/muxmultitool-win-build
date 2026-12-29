@@ -1,0 +1,147 @@
+diff --git a/web/src/pages/cut.vue b/web/src/pages/cut.vue
+index f96d258..dcc25f6 100644
+--- a/web/src/pages/cut.vue
++++ b/web/src/pages/cut.vue
+@@ -96,13 +96,20 @@ const plan = useCutPlan(fileId, state, output);
+ const minLength = computed(() => (frameRate.value ? 1 / frameRate.value : undefined));
+ const selected = computed(() => state.value.segments.find((segment) => segment.id === selectedId.value));
+ const statusKey = computed(() => {
++	// The short line in the header; source warnings and errors get their own panel below
++	if (project.status.value === "error" && project.errorPhase.value === "load") {
++		return "loadError";
++	}
++	return project.status.value;
++});
++const sourceNotice = computed(() => {
+ 	if (project.status.value === "saved" && project.sourceStatus.value === SourceStatus.MISSING) {
+ 		return "missing";
+ 	}
+ 	if (project.status.value === "saved" && project.sourceStatus.value === SourceStatus.CHANGED) {
+ 		return "changed";
+ 	}
+-	return project.status.value;
++	return undefined;
+ });
+ 
+ function commit(patch: Partial<EditorState>): void {
+@@ -326,7 +333,7 @@ const toolButton =
+ </script>
+ 
+ <template>
+-	<section class="flex flex-col gap-4 p-6">
++	<section class="flex min-w-0 flex-col gap-4 p-4 sm:p-6">
+ 		<header class="flex flex-wrap items-center gap-3">
+ 			<h2 class="text-xl font-bold">{{ t("nav.cut") }}</h2>
+ 			<button
+@@ -336,20 +343,55 @@ const toolButton =
+ 			>
+ 				{{ t("pages.cut.open") }}
+ 			</button>
+-			<span v-if="fileId" class="truncate font-mono text-xs text-muted" :title="project.sourcePath.value || fileId">
++			<span v-if="fileId" class="min-w-0 flex-1 truncate font-mono text-xs text-muted" :title="project.sourcePath.value || fileId">
+ 				{{ project.sourcePath.value || fileId }}
+ 			</span>
+ 			<span
+ 				v-if="fileId"
+-				class="ml-auto text-xs"
+-				:class="statusKey === 'error' || statusKey === 'missing' ? 'text-danger' : statusKey === 'changed' ? 'text-warning' : 'text-muted'"
++				class="text-xs"
++				:class="statusKey === 'error' ? 'font-medium text-danger' : statusKey === 'saving' || statusKey === 'loading' ? 'text-muted' : 'text-muted'"
+ 				role="status"
++				aria-live="polite"
+ 			>
+ 				{{ t(`cut.status.${statusKey}`) }}
+ 			</span>
+ 		</header>
++		<!-- Save/load outcomes: an error panel with a way forward, and a clear note when the source moved -->
+ 		<ErrorPanel v-if="error" :error="error" class="max-w-prose" />
+-		<ErrorPanel v-if="project.error.value" :error="project.error.value" class="max-w-prose" />
++		<div v-if="project.error.value" class="flex max-w-prose flex-col gap-2">
++			<ErrorPanel :error="project.error.value" />
++			<div class="flex flex-wrap gap-2">
++				<button
++					type="button"
++					class="rounded-md border border-border bg-surface px-2 py-1 text-xs hover:bg-surface-sunken focus-visible:outline-2 focus-visible:outline-accent"
++					@click="project.retry()"
++				>
++					{{ t("cut.status.retry") }}
++				</button>
++				<button
++					v-if="!project.project.value"
++					type="button"
++					class="rounded-md border border-border bg-surface px-2 py-1 text-xs hover:bg-surface-sunken focus-visible:outline-2 focus-visible:outline-accent"
++					@click="project.startFresh()"
++				>
++					{{ t("cut.status.startFresh") }}
++				</button>
++			</div>
++		</div>
++		<p
++			v-if="sourceNotice === 'missing'"
++			class="max-w-prose rounded-md border border-warning bg-surface-sunken p-3 text-sm text-warning"
++			role="status"
++		>
++			{{ t("cut.status.missing") }}
++		</p>
++		<p
++			v-else-if="sourceNotice === 'changed'"
++			class="max-w-prose rounded-md border border-warning bg-surface-sunken p-3 text-sm text-warning"
++			role="status"
++		>
++			{{ t("cut.status.changed") }}
++		</p>
+ 
+ 		<template v-if="fileId">
+ 			<PlayerView
+@@ -358,7 +400,7 @@ const toolButton =
+ 				v-model:range="range"
+ 				:file-id="fileId"
+ 				:keyframes="keyframes.times.value"
+-				class="max-w-5xl"
++				class="mx-auto w-full max-w-5xl min-w-0"
+ 				@timeupdate="currentTime = $event"
+ 			/>
+ 
+@@ -424,9 +466,9 @@ const toolButton =
+ 			<ErrorPanel v-else-if="thumbnails.error.value" :error="thumbnails.error.value" class="max-w-prose" />
+ 			<ErrorPanel v-else-if="waveform.error.value" :error="waveform.error.value" class="max-w-prose" />
+ 
+-			<div class="grid gap-6 lg:grid-cols-[minmax(0,3fr)_minmax(18rem,2fr)]">
+-				<section class="flex flex-col gap-2" :aria-label="t('cut.segments.title')">
+-					<div class="flex items-center justify-between gap-2">
++			<div class="grid min-w-0 gap-6 lg:grid-cols-[minmax(0,3fr)_minmax(18rem,2fr)]">
++				<section class="flex min-w-0 flex-col gap-2" :aria-label="t('cut.segments.title')">
++					<div class="flex flex-wrap items-center justify-between gap-2">
+ 						<h3 class="font-bold">{{ t("cut.segments.title") }}</h3>
+ 						<button
+ 							v-if="!aiRunning"
+@@ -461,17 +503,20 @@ const toolButton =
+ 							<span v-if="item.reason"> · {{ item.reason }}</span>
+ 						</li>
+ 					</ul>
+-					<CutSegmentTable
+-						v-model:selected-id="selectedId"
+-						:segments="state.segments"
+-						:duration="duration"
+-						:file-id="fileId"
+-						@remove="remove"
+-						@seek="seek"
+-						@times="(id, start, end) => setSegments(setSegmentTimes(state.segments, id, start, end))"
+-					/>
++					<div class="min-w-0 overflow-x-auto">
++						<CutSegmentTable
++							v-model:selected-id="selectedId"
++							:segments="state.segments"
++							:duration="duration"
++							:file-id="fileId"
++							@remove="remove"
++							@seek="seek"
++							@times="(id, start, end) => setSegments(setSegmentTimes(state.segments, id, start, end))"
++						/>
++					</div>
+ 				</section>
+ 				<CutSettings
++					class="min-w-0"
+ 					:state="state"
+ 					:duration="duration"
+ 					:smart="smart.check.value"

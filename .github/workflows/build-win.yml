@@ -120,6 +120,21 @@ jobs:
       - name: Add demand-driven AI clipping requirement input
         shell: bash
         run: git apply --ignore-whitespace .zh-assets/ai-clip-requirement.patch
+      - name: Harden project store recovery and safe writes
+        shell: bash
+        run: git apply --ignore-whitespace .zh-assets/project-store-resilience.patch
+      - name: Add project save/load retry and clear feedback
+        shell: bash
+        run: git apply --ignore-whitespace .zh-assets/project-save-feedback.patch
+      - name: Make shell and tables adapt to window size
+        shell: bash
+        run: git apply --ignore-whitespace .zh-assets/ui-responsive-layout.patch
+      - name: Give portrait and landscape videos their own player layouts
+        shell: bash
+        run: git apply --ignore-whitespace .zh-assets/player-orientation-layouts.patch
+      - name: Wire cut page project feedback and responsive columns
+        shell: bash
+        run: git apply --ignore-whitespace .zh-assets/cut-page-feedback-layout.patch
       - name: Install pinned Rust toolchain
         shell: bash
         run: rustup toolchain install && rustup show active-toolchain

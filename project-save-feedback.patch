@@ -1,0 +1,141 @@
+diff --git a/web/locales/en.json b/web/locales/en.json
+index 725da8f..6937e79 100644
+--- a/web/locales/en.json
++++ b/web/locales/en.json
+@@ -796,7 +796,10 @@
+ 			"saving": "Saving…",
+ 			"error": "The project could not be saved",
+ 			"changed": "Project saved ✓ · the file changed since the segments were saved; check that they still fit",
+-			"missing": "Project saved ✓ · the file is no longer where it was"
++			"missing": "Project saved ✓ · the file is no longer where it was",
++			"loadError": "The project could not be loaded",
++			"retry": "Try again",
++			"startFresh": "Start a new project"
+ 		},
+ 		"actions": {
+ 			"undo": "Undo",
+diff --git a/web/src/features/cut/composables/useCutProject.ts b/web/src/features/cut/composables/useCutProject.ts
+index 268f9bf..2a831ce 100644
+--- a/web/src/features/cut/composables/useCutProject.ts
++++ b/web/src/features/cut/composables/useCutProject.ts
+@@ -16,12 +16,18 @@ export type ProjectStatus = "idle" | "loading" | "saved" | "saving" | "error";
+  * scenes, in order; undo and redo take their turn in that same order and take the server's answer, so a
+  * commit made while an undo is on its way is saved after it. Opening a file loads what was saved for
+  * it, so the segments come back on reopen.
++ *
++ * A save that fails keeps the local state and reports the error; `retry` saves the current state
++ * again. A load that fails leaves the screen on an empty project until the file is reopened, so a
++ * broken store never overwrites what is on disk without the user asking.
+  */
+ export function useCutProject(fileId: MaybeRefOrGetter<string | undefined>, client: Client<typeof CutService> = useRpcClient(CutService)) {
+ 	const state = ref<EditorState>(emptyState());
+ 	const project = shallowRef<Project>();
+ 	const status = ref<ProjectStatus>("idle");
+ 	const error = ref<AppError>();
++	/** Whether the current error came from loading the project or from saving it. */
++	const errorPhase = ref<"load" | "save">("save");
+ 	let generation = 0;
+ 	let queue: Promise<void> = Promise.resolve();
+ 	/** Commits not yet saved, oldest first: each one is its own undo step on the server. */
+@@ -33,6 +39,8 @@ export function useCutProject(fileId: MaybeRefOrGetter<string | undefined>, clie
+ 	const sourceStatus = computed(() => project.value?.sourceStatus ?? SourceStatus.UNSPECIFIED);
+ 	/** Whether the saved segments were made for another version of the file, or the file is gone. */
+ 	const sourceChanged = computed(() => sourceStatus.value === SourceStatus.CHANGED || sourceStatus.value === SourceStatus.MISSING);
++	/** Whether the last save did not land and the current state is still only here. */
++	const unsaved = computed(() => status.value === "error" || pending.length > 0);
+ 
+ 	function apply(answer: Project | undefined): void {
+ 		if (!answer) {
+@@ -68,6 +76,7 @@ export function useCutProject(fileId: MaybeRefOrGetter<string | undefined>, clie
+ 		} catch (cause) {
+ 			if (mine === generation) {
+ 				error.value = toAppError(cause);
++				errorPhase.value = "load";
+ 				status.value = "error";
+ 			}
+ 		}
+@@ -93,6 +102,7 @@ export function useCutProject(fileId: MaybeRefOrGetter<string | undefined>, clie
+ 		} catch (cause) {
+ 			if (mine === generation) {
+ 				error.value = toAppError(cause);
++				errorPhase.value = "save";
+ 				status.value = "error";
+ 			}
+ 		}
+@@ -110,6 +120,42 @@ export function useCutProject(fileId: MaybeRefOrGetter<string | undefined>, clie
+ 		queue = queue.then(flush);
+ 	}
+ 
++	/**
++	 * Saves what the user is looking at after a failure. A load that failed
++	 * starts a fresh save of the empty state only through `startFresh`; a
++	 * save that failed is simply written again.
++	 */
++	function retry(): Promise<void> {
++		const id = toValue(fileId);
++		if (!id) {
++			return Promise.resolve();
++		}
++		if (status.value === "error" && pending.length === 0 && !project.value) {
++			return load();
++		}
++		pending.length = 0;
++		pending.push(state.value);
++		status.value = "saving";
++		queue = queue.then(flush);
++		return queue;
++	}
++
++	/**
++	 * Starts an empty project for the open file. The next write replaces
++	 * what is saved; the previous file is kept aside by the server when it
++	 * could not be read, and overwritten as a whole when it could. Always
++	 * writes, even when the editor is already empty, so a project that
++	 * failed to load can be replaced on purpose.
++	 */
++	function startFresh(): void {
++		const next = emptyState();
++		state.value = next;
++		pending.push(next);
++		status.value = "saving";
++		queue = queue.then(flush);
++		return queue;
++	}
++
+ 	function step(call: () => Promise<{ project?: Project }>): Promise<void> {
+ 		const mine = generation;
+ 		const run = async () => {
+@@ -130,6 +176,8 @@ export function useCutProject(fileId: MaybeRefOrGetter<string | undefined>, clie
+ 				// Nothing to undo or redo (a stale button): not worth an error panel
+ 				if (mine === generation && failed.code !== Code.FailedPrecondition) {
+ 					error.value = failed;
++					errorPhase.value = "save";
++					status.value = "error";
+ 				}
+ 			}
+ 		};
+@@ -156,5 +204,23 @@ export function useCutProject(fileId: MaybeRefOrGetter<string | undefined>, clie
+ 		generation += 1;
+ 	});
+ 
+-	return { state, project, status, error, canUndo, canRedo, sourcePath, sourceStatus, sourceChanged, commit, undo, redo, reload: load };
++	return {
++		state,
++		project,
++		status,
++		error,
++		errorPhase,
++		canUndo,
++		canRedo,
++		sourcePath,
++		sourceStatus,
++		sourceChanged,
++		unsaved,
++		commit,
++		undo,
++		redo,
++		retry,
++		startFresh,
++		reload: load
++	};
+ }

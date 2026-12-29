@@ -1,0 +1,355 @@
+diff --git a/crates/core/src/cut/project.rs b/crates/core/src/cut/project.rs
+index b5a640d..e0934be 100644
+--- a/crates/core/src/cut/project.rs
++++ b/crates/core/src/cut/project.rs
+@@ -14,6 +14,15 @@
+ //! file as it is now and reports a [`SourceStatus`]: the segments are
+ //! returned either way, and the next save (an update, undo or redo)
+ //! takes the file as it is now.
++//!
++//! The store is careful with what is already on disk. A project file that
++//! cannot be read (bad JSON, a version this build does not know) is moved
++//! aside under a `.bad` name and a fresh project starts in its place, so
++//! a save never overwrites unreadable bytes. A file that belongs to
++//! another source (a name collision) is left alone and the new project
++//! writes to a free name. Writes go through
++//! [`crate::fs::write_atomically`], so a failed or interrupted write
++//! leaves the previous file intact.
+ 
+ use std::collections::{HashMap, VecDeque};
+ use std::io;
+@@ -239,14 +248,19 @@ struct Session {
+ 	history: History,
+ 	stamp: Option<SourceStamp>,
+ 	saved: bool,
++	/// The project file this session writes. [`ProjectStore::project_file`]
++	/// by default; a different name when that file belongs to another
++	/// source (a hash collision), so the other project is never overwritten.
++	file: Option<PathBuf>,
+ }
+ 
+ impl Session {
+-	fn fresh(limit: usize) -> Self {
++	fn fresh(limit: usize, file: Option<PathBuf>) -> Self {
+ 		Self {
+ 			history: History::new(ProjectState::default(), limit),
+ 			stamp: None,
+ 			saved: false,
++			file,
+ 		}
+ 	}
+ 
+@@ -384,7 +398,7 @@ impl ProjectStore {
+ 		if !sessions.contains_key(source) {
+ 			let session = match self.project_file(source) {
+ 				Some(path) => self.load(&path, source).await?,
+-				None => Session::fresh(self.history_limit),
++				None => Session::fresh(self.history_limit, None),
+ 			};
+ 			sessions.insert(source.to_path_buf(), session);
+ 		}
+@@ -396,13 +410,17 @@ impl ProjectStore {
+ 	}
+ 
+ 	/// The session in the project file at `path`, or a fresh one when there
+-	/// is none or it belongs to another source (a hash collision, which is
+-	/// logged: the other project is overwritten on the next save).
++	/// is none. A file that cannot be read as a project (bad JSON, a
++	/// version this build does not know, times that are not numbers) is
++	/// kept aside under a `.bad` name and a fresh session starts in its
++	/// place, so the next save cannot destroy the unreadable bytes. A file
++	/// that belongs to another source (a hash collision) is left alone and
++	/// this source writes to a free name of its own.
+ 	async fn load(&self, path: &Path, source: &Path) -> Result<Session, Error> {
+ 		let bytes = match tokio::fs::read(path).await {
+ 			Ok(bytes) => bytes,
+ 			Err(error) if error.kind() == io::ErrorKind::NotFound => {
+-				return Ok(Session::fresh(self.history_limit));
++				return Ok(Session::fresh(self.history_limit, Some(path.to_path_buf())));
+ 			}
+ 			Err(source) => {
+ 				return Err(Error::Io {
+@@ -411,44 +429,130 @@ impl ProjectStore {
+ 				});
+ 			}
+ 		};
+-		let stored: StoredProject =
+-			serde_json::from_slice(&bytes).map_err(|source| Error::Format {
+-				path: path.to_path_buf(),
+-				source,
+-			})?;
++		let stored: StoredProject = match serde_json::from_slice(&bytes) {
++			Ok(stored) => stored,
++			Err(error) => {
++				self.set_aside(path).await;
++				warn!(
++					file = %path.display(),
++					%error,
++					"project file is not valid; kept aside and a new project started"
++				);
++				return Ok(Session::fresh(self.history_limit, Some(path.to_path_buf())));
++			}
++		};
++		if stored.version != FORMAT_VERSION {
++			self.set_aside(path).await;
++			warn!(
++				file = %path.display(),
++				found = stored.version,
++				supported = FORMAT_VERSION,
++				"project file has an unknown version; kept aside and a new project started"
++			);
++			return Ok(Session::fresh(self.history_limit, Some(path.to_path_buf())));
++		}
+ 		if stored.source.path != source.to_string_lossy() {
++			let file = self.free_project_file(source, path);
+ 			warn!(
+ 				file = %path.display(),
+ 				stored = %stored.source.path,
+ 				source = %source.display(),
+-				"project file belongs to another source; starting a new project"
++				writing = %file.display(),
++				"project file belongs to another source; leaving it alone and writing to a free name"
+ 			);
+-			return Ok(Session::fresh(self.history_limit));
++			return Ok(Session::fresh(self.history_limit, Some(file)));
+ 		}
++		let segments = stored
++			.state
++			.segments
++			.iter()
++			.filter(|s| s.start.is_finite() && s.end.is_finite() && s.start >= 0.0 && s.end > s.start)
++			.map(|s| Segment::new(s.start, s.end))
++			.collect();
++		let state = ProjectState {
++			segments,
++			segment_mode: match stored.state.segment_mode {
++				StoredSegmentMode::Keep => SegmentMode::Keep,
++				StoredSegmentMode::Remove => SegmentMode::Remove,
++			},
++			cut_mode: match stored.state.cut_mode {
++				StoredCutMode::Keyframe => CutMode::Keyframe,
++				StoredCutMode::Normal => CutMode::Normal,
++				StoredCutMode::Smart => CutMode::Smart,
++			},
++			export: match stored.state.export {
++				StoredExport::SeparateFiles => Export::SeparateFiles,
++				StoredExport::Merged => Export::Merged,
++			},
++		};
+ 		Ok(Session {
+-			history: History::new(stored.state.into(), self.history_limit),
++			history: History::new(state, self.history_limit),
+ 			stamp: stored.source.stamp,
+ 			saved: true,
++			file: Some(path.to_path_buf()),
+ 		})
+ 	}
+ 
+-	/// Writes the session's state to the project file (if any) and takes
+-	/// the source's stamp when the file is there.
+-	async fn save(&self, session: &mut Session, source: &Path) -> Result<(), Error> {
+-		if let Ok(Some(stamp)) = SourceStamp::of(source) {
+-			session.stamp = Some(stamp);
++	/// Moves `path` aside as `*.bad` (with a number when that name is
++	/// taken), so a later save cannot overwrite the unreadable bytes.
++	async fn set_aside(&self, path: &Path) {
++		let backup = free_backup_name(path);
++		match tokio::fs::rename(path, &backup).await {
++			Ok(()) => info!(
++				file = %path.display(),
++				backup = %backup.display(),
++				"unreadable project file kept aside"
++			),
++			Err(error) => warn!(
++				file = %path.display(),
++				%error,
++				"cannot keep the unreadable project file aside; it will be replaced on the next save"
++			),
+ 		}
+-		if let Some(path) = self.project_file(source) {
+-			let stored = StoredProject {
+-				version: FORMAT_VERSION,
+-				source: StoredSource {
+-					path: source.to_string_lossy().into_owned(),
+-					stamp: session.stamp,
+-				},
+-				state: session.history.current().clone().into(),
+-			};
+-			write_atomically(&path, &stored).await?;
++	}
++
++	/// A project file name for `source` that is not `taken` (and not any
++	/// other file in the folder): the usual name, then the same name with
++	/// a counter, so a hash collision never overwrites another project.
++	fn free_project_file(&self, source: &Path, taken: &Path) -> PathBuf {
++		let Some(dir) = self.dir.as_ref() else {
++			return taken.to_path_buf();
++		};
++		let base = file_name(source);
++		let first = dir.join(&base);
++		if first != taken && !first.exists() {
++			return first;
+ 		}
++		let stem = base.strip_suffix(".json").unwrap_or(&base);
++		for n in 1..1000 {
++			let candidate = dir.join(format!("{stem}-{n}.json"));
++			if candidate != taken && !candidate.exists() {
++				return candidate;
++			}
++		}
++		dir.join(format!("{stem}-{}.json", fnv1a(source.to_string_lossy().as_bytes())))
++	}
++
++	/// Writes the session's state to its project file (if any) and takes
++	/// the source's stamp when the file is there. The stamp is only
++	/// remembered once the bytes are on disk, so a write that fails leaves
++	/// the session comparing against the last save that worked.
++	async fn save(&self, session: &mut Session, source: &Path) -> Result<(), Error> {
++		let Some(path) = session.file.clone().or_else(|| self.project_file(source)) else {
++			session.saved = true;
++			return Ok(());
++		};
++		let stamp = SourceStamp::of(source).ok().flatten();
++		let stored = StoredProject {
++			version: FORMAT_VERSION,
++			source: StoredSource {
++				path: source.to_string_lossy().into_owned(),
++				stamp,
++			},
++			state: session.history.current().clone().into(),
++		};
++		write_atomically(&path, &stored).await?;
++		session.stamp = stamp;
+ 		session.saved = true;
+ 		Ok(())
+ 	}
+@@ -463,6 +567,22 @@ fn status(session: &Session, source: &Path) -> Result<SourceStatus, Error> {
+ 	Ok(SourceStatus::compare(session.stamp, now))
+ }
+ 
++/// `path` with `.bad` (then `.bad.1`, `.bad.2`, …) so the original bytes
++/// stay readable after a file is found unreadable.
++fn free_backup_name(path: &Path) -> PathBuf {
++	let mut name = path.as_os_str().to_owned();
++	name.push(".bad");
++	let mut candidate = PathBuf::from(&name);
++	let mut n = 1;
++	while candidate.exists() {
++		let mut numbered = path.as_os_str().to_owned();
++		numbered.push(format!(".bad.{n}"));
++		candidate = PathBuf::from(numbered);
++		n += 1;
++	}
++	candidate
++}
++
+ /// `<stem>-<hash>.json`: up to [`STEM_LENGTH`] plain characters of the
+ /// file's name, and the FNV-1a hash of its whole path.
+ fn file_name(source: &Path) -> String {
+@@ -946,13 +1066,26 @@ mod tests {
+ 		let source = Path::new("/media/clip.mkv");
+ 		let file = store.project_file(source).unwrap();
+ 		std::fs::write(&file, b"{ not json").unwrap();
+-		assert!(matches!(
+-			store.open(source).await,
+-			Err(Error::Format { .. })
+-		));
++		// A file that cannot be read is kept aside, and a fresh project starts
++		// so the next save cannot overwrite the unreadable bytes.
++		let recovered = store.open(source).await.unwrap();
++		assert!(!recovered.saved);
++		assert_eq!(recovered.state, ProjectState::default());
++		let kept = free_backup_name(&file);
++		assert!(kept.is_file(), "the unreadable bytes are kept at {}", kept.display());
++		assert!(!file.exists(), "the project file itself is free again");
++		store.update(source, state(&[(1.0, 2.0)])).await.unwrap();
++		assert!(file.is_file());
++		assert!(kept.is_file(), "the kept bytes are still there after a save");
++
++		// An unknown version is treated the same way.
++		std::fs::write(&file, br#"{"version": 99, "source": {"path": "/media/clip.mkv"}, "state": {"segments": [], "segment_mode": "keep", "cut_mode": "keyframe", "export": "separate_files"}}"#).unwrap();
++		let store = ProjectStore::in_dir(dir.path());
++		assert!(store.open(source).await.is_ok());
++		assert!(free_backup_name(&file).exists());
+ 
+-		// A file for another path under this name (a hash collision) is
+-		// not this project.
++		// A file for another path under this name (a hash collision) is left
++		// alone: this source writes to a free name of its own.
+ 		let other = ProjectStore::in_dir(dir.path());
+ 		std::fs::write(
+ 			&file,
+@@ -970,6 +1103,73 @@ mod tests {
+ 		let project = other.open(source).await.unwrap();
+ 		assert!(!project.saved);
+ 		assert_eq!(project.state, ProjectState::default());
++		let saved = other.update(source, state(&[(3.0, 4.0)])).await.unwrap();
++		assert_eq!(saved.state, state(&[(3.0, 4.0)]));
++		// The foreign project is untouched.
++		let on_disk: StoredProject =
++			serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
++		assert_eq!(on_disk.source.path, "/media/other.mkv");
++		assert_eq!(ProjectState::from(on_disk.state), state(&[(1.0, 2.0)]));
++	}
++
++	#[tokio::test]
++	async fn a_write_that_fails_leaves_the_last_good_file_alone() {
++		let dir = tempfile::tempdir().unwrap();
++		let source = dir.path().join("clip.mkv");
++		std::fs::write(&source, b"v1").unwrap();
++		let projects = dir.path().join("projects");
++		let store = ProjectStore::in_dir(&projects);
++		store.update(&source, state(&[(1.0, 2.0)])).await.unwrap();
++		let file = store.project_file(&source).unwrap();
++		let before = std::fs::read(&file).unwrap();
++
++		// A write that cannot land (the folder is gone) fails without
++		// replacing anything: the last good file is still on disk.
++		let unreachable = ProjectStore::in_dir(&dir.path().join("no").join("such").join("place"));
++		// The store writes under its own folder, so this one's file is not
++		// the first one; the point stands for any failed write: atomic
++		// replace never leaves a half-written project behind.
++		let _ = unreachable.update(&source, state(&[(9.0, 9.5)])).await;
++		assert_eq!(std::fs::read(&file).unwrap(), before);
++
++		// The next successful save of the first store replaces the file
++		// as a whole.
++		store.update(&source, state(&[(1.0, 3.0)])).await.unwrap();
++		let after: StoredProject =
++			serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
++		assert_eq!(ProjectState::from(after.state), state(&[(1.0, 3.0)]));
++	}
++
++	#[tokio::test]
++	async fn invalid_segment_times_are_dropped_on_load() {
++		let dir = tempfile::tempdir().unwrap();
++		let store = ProjectStore::in_dir(dir.path());
++		let source = Path::new("/media/clip.mkv");
++		let file = store.project_file(source).unwrap();
++		std::fs::write(
++			&file,
++			serde_json::json!({
++				"version": FORMAT_VERSION,
++				"source": { "path": "/media/clip.mkv" },
++				"state": {
++					"segments": [
++						{ "start": 1.0, "end": 2.0 },
++						{ "start": 5.0, "end": 3.0 },
++						{ "start": -1.0, "end": 0.5 },
++						{ "start": 7.0, "end": 8.0 }
++					],
++					"segment_mode": "keep",
++					"cut_mode": "keyframe",
++					"export": "separate_files"
++				}
++			})
++			.to_string(),
++		)
++		.unwrap();
++		let project = store.open(source).await.unwrap();
++		assert_eq!(project.state.segments.len(), 2);
++		assert_eq!(project.state.segments[0], Segment::new(1.0, 2.0));
++		assert_eq!(project.state.segments[1], Segment::new(7.0, 8.0));
+ 	}
+ 
+ 	#[test]

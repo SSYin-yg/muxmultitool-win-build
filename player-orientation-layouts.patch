@@ -1,0 +1,172 @@
+diff --git a/web/src/features/player/components/PlayerView.vue b/web/src/features/player/components/PlayerView.vue
+index 1c352c4..74ac5af 100644
+--- a/web/src/features/player/components/PlayerView.vue
++++ b/web/src/features/player/components/PlayerView.vue
+@@ -65,6 +65,8 @@ const shortcutsOpen = ref(false);
+ 
+ // Picture geometry: the stage shrinks to the video's own aspect ratio, so a
+ // portrait 9:16 source does not sit in a wide letterbox of dead black.
++// Portrait and landscape get their own stage budgets and their own arrangement
++// of the transport, so neither is laid out as a squashed version of the other.
+ const videoAspect = ref<number>();
+ function onLoadedMetadata(): void {
+ 	const element = video.value;
+@@ -76,12 +78,17 @@ function onLoadedMetadata(): void {
+ const isPortrait = computed(() => (videoAspect.value ?? 16 / 9) < 1);
+ const stageStyle = computed(() => {
+ 	const aspect = videoAspect.value ?? 16 / 9;
++	// Landscape fills the column up to a wide letterbox; portrait gets a taller
++	// budget so the picture is not a thin strip on a short window.
++	const heightBudget = isPortrait.value ? "min(72dvh, 720px)" : "min(56dvh, 560px)";
+ 	return {
+ 		aspectRatio: String(aspect),
+-		// Fit inside both the width of the column and a 56dvh/560px height budget
+-		width: `min(100%, calc(min(56dvh, 560px) * ${aspect}))`
++		width: `min(100%, calc(${heightBudget} * ${aspect}))`,
++		maxHeight: heightBudget
+ 	};
+ });
++/** Portrait keeps the picture tall; landscape is the usual wide stage under the header. */
++const playerClass = computed(() => (isPortrait.value ? "player-portrait" : "player-landscape"));
+ 
+ const modeKey = computed(() => {
+ 	switch (preview.session.value?.mode) {
+@@ -320,7 +327,7 @@ defineExpose({ seek, play, pause, stepFrames, stepKeyframes, run, currentTime: r
+ </script>
+ 
+ <template>
+-	<section class="flex flex-col gap-2">
++	<section class="flex min-w-0 flex-col gap-2" :class="playerClass">
+ 		<header class="flex flex-wrap items-center gap-2 text-sm">
+ 			<span class="text-muted">{{ t(`player.mode.${modeKey}`) }}</span>
+ 			<span v-if="engine" class="text-xs text-muted">
+@@ -336,7 +343,7 @@ defineExpose({ seek, play, pause, stepFrames, stepKeyframes, run, currentTime: r
+ 					<i-ph-subtitles class="size-4 text-muted" aria-hidden="true" />
+ 					<span class="sr-only">{{ t("player.subtitles.label") }}</span>
+ 					<select
+-						class="h-8 rounded-md border border-border bg-surface-sunken px-1.5 text-sm focus-visible:outline-2 focus-visible:outline-accent"
++						class="h-8 max-w-[12rem] rounded-md border border-border bg-surface-sunken px-1.5 text-sm focus-visible:outline-2 focus-visible:outline-accent"
+ 						:value="subtitleIndex ?? ''"
+ 						@change="selectTrack"
+ 					>
+@@ -362,53 +369,58 @@ defineExpose({ seek, play, pause, stepFrames, stepKeyframes, run, currentTime: r
+ 			</div>
+ 		</header>
+ 
+-		<div class="stage relative mx-auto overflow-hidden rounded-md @container" :style="stageStyle">
+-			<video
+-				ref="video"
+-				class="size-full object-contain"
+-				playsinline
+-				preload="auto"
+-				@click="run('togglePlay')"
+-				@play="onPlay"
+-				@pause="onPause"
+-				@ended="onEnded"
+-				@seeked="sync"
+-				@timeupdate="sync"
+-				@loadedmetadata="onLoadedMetadata"
+-				@volumechange="onVolumeChange"
+-			/>
+-			<PlayerSubtitleOverlay :cues="shownCues" />
+-			<!-- A host may draw over the picture, e.g. the crop overlay of the Images screen -->
+-			<slot name="overlay" />
+-			<div
+-				v-if="preview.status.value === 'starting' || engine === 'none' || fatal"
+-				class="notice absolute inset-0 flex items-center justify-center p-6 text-center text-sm"
+-				:class="{ 'notice-opaque': engine === 'none' || fatal }"
+-			>
+-				<p v-if="engine === 'none'" class="max-w-prose">{{ t("player.engine.none") }}</p>
+-				<p v-else-if="fatal" class="max-w-prose">{{ t("player.fatal", { detail: fatal }) }}</p>
+-				<p v-else>{{ t("player.starting") }}</p>
++		<!-- Landscape: picture first, transport under it. Portrait: picture and
++		     transport sit side by side on a wide window, stacked when narrow. -->
++		<div class="player-body min-w-0" :class="isPortrait ? 'flex flex-col items-center gap-2 lg:flex-row lg:items-start lg:justify-center' : 'flex flex-col gap-2'">
++			<div class="stage relative mx-auto overflow-hidden rounded-md @container" :style="stageStyle">
++				<video
++					ref="video"
++					class="size-full object-contain"
++					playsinline
++					preload="auto"
++					@click="run('togglePlay')"
++					@play="onPlay"
++					@pause="onPause"
++					@ended="onEnded"
++					@seeked="sync"
++					@timeupdate="sync"
++					@loadedmetadata="onLoadedMetadata"
++					@volumechange="onVolumeChange"
++				/>
++				<PlayerSubtitleOverlay :cues="shownCues" />
++				<!-- A host may draw over the picture, e.g. the crop overlay of the Images screen -->
++				<slot name="overlay" />
++				<div
++					v-if="preview.status.value === 'starting' || engine === 'none' || fatal"
++					class="notice absolute inset-0 flex items-center justify-center p-6 text-center text-sm"
++					:class="{ 'notice-opaque': engine === 'none' || fatal }"
++				>
++					<p v-if="engine === 'none'" class="max-w-prose">{{ t("player.engine.none") }}</p>
++					<p v-else-if="fatal" class="max-w-prose">{{ t("player.fatal", { detail: fatal }) }}</p>
++					<p v-else>{{ t("player.starting") }}</p>
++				</div>
+ 			</div>
++
++			<PlayerTransport
++				class="player-transport min-w-0 flex-1"
++				:paused="paused"
++				:current-time="displayTime"
++				:duration="duration"
++				:frame-rate="frameRate"
++				:has-keyframes="keyframes.length > 0"
++				:range="range"
++				:loop="loop"
++				:playing-range="playingRange"
++				@action="run"
++				@seek="seek"
++				@clear-range="range = {}"
++			/>
+ 		</div>
+ 
+ 		<ErrorPanel v-if="preview.error.value" :error="preview.error.value" />
+ 		<ErrorPanel v-else-if="subtitles.error.value" :error="subtitles.error.value" />
+ 		<ErrorPanel v-else-if="streams.error.value" :error="streams.error.value" />
+ 
+-		<PlayerTransport
+-			:paused="paused"
+-			:current-time="displayTime"
+-			:duration="duration"
+-			:frame-rate="frameRate"
+-			:has-keyframes="keyframes.length > 0"
+-			:range="range"
+-			:loop="loop"
+-			:playing-range="playingRange"
+-			@action="run"
+-			@seek="seek"
+-			@clear-range="range = {}"
+-		/>
+-
+ 		<PlayerShortcutsDialog v-model:open="shortcutsOpen" />
+ 	</section>
+ </template>
+@@ -425,4 +437,21 @@ defineExpose({ seek, play, pause, stepFrames, stepKeyframes, run, currentTime: r
+ .notice-opaque {
+ 	background: rgb(0 0 0 / 0.8);
+ }
++/* Portrait keeps a taller picture and a compact control column beside it when
++   the window is wide enough; landscape is the usual stack. */
++.player-portrait .stage {
++	flex-shrink: 0;
++}
++.player-portrait .player-transport {
++	width: 100%;
++}
++@media (min-width: 64rem) {
++	.player-portrait .player-transport {
++		width: auto;
++		max-width: 22rem;
++	}
++}
++.player-landscape .player-transport {
++	width: 100%;
++}
+ </style>
