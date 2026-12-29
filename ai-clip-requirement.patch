@@ -1,0 +1,109 @@
+diff --git a/web/locales/en.json b/web/locales/en.json
+index 1b30b61..725da8f 100644
+--- a/web/locales/en.json
++++ b/web/locales/en.json
+@@ -599,6 +599,10 @@
+ 				"toggleMute": "Mute / unmute",
+ 				"showShortcuts": "Show this list"
+ 			}
++		},
++		"orientation": {
++			"portrait": "Portrait",
++			"landscape": "Landscape"
+ 		}
+ 	},
+ 	"streams": {
+@@ -782,7 +786,8 @@
+ 			"extracting": "Sampling frames…",
+ 			"analyzing": "AI analysis ({done}/{total} batches)…",
+ 			"applied": "Created {n} highlight segments; refine them below before exporting.",
+-			"empty": "No clear highlights found. Try a smaller frame interval or a stronger vision model."
++			"empty": "No clear highlights found. Try a smaller frame interval or a stronger vision model.",
++			"requirementPlaceholder": "e.g. 20–40s each, high-energy and interactive moments, at most 5 clips"
+ 		},
+ 		"status": {
+ 			"idle": "",
+diff --git a/web/src/features/cut/lib/aiClip.ts b/web/src/features/cut/lib/aiClip.ts
+index 2dcf137..a5dd6b1 100644
+--- a/web/src/features/cut/lib/aiClip.ts
++++ b/web/src/features/cut/lib/aiClip.ts
+@@ -197,6 +197,20 @@ const PROMPT =
+ 	'[{"start": 12.5, "end": 24.0, "reason": "简短中文理由"}]。' +
+ 	"若没有明显高光，返回 []。";
+ 
++/** Builds the system prompt, folding in the user's free-form clipping requirement (HotClip-style demand-driven selection). */
++function buildPrompt(requirement: string): string {
++	const demand = requirement.trim();
++	if (demand === "") {
++		return PROMPT;
++	}
++	return (
++		PROMPT +
++		"\n用户对本次切片有额外需求，请优先按该需求挑选片段：" +
++		demand +
++		"\n无法满足需求时再按通用标准挑选；reason 里用一句中文说明这段为何符合需求。"
++	);
++}
++
+ /**
+  * Samples frames from `fileId`, sends them in batches to the vision model,
+  * and returns the merged highlight ranges.
+@@ -205,6 +219,7 @@ export async function findAiHighlights(
+ 	extractFrames: FrameExtractor,
+ 	fileId: string,
+ 	settings: AiModelSettings,
++	requirement: string,
+ 	onProgress: AiProgress,
+ 	signal?: AbortSignal
+ ): Promise<AiHighlight[]> {
+@@ -223,6 +238,7 @@ export async function findAiHighlights(
+ 	}
+ 	onProgress("extract", 1, 1);
+ 
++	const prompt = buildPrompt(requirement);
+ 	const all: AiHighlight[] = [];
+ 	const batches = Math.ceil(sampled.frames.length / BATCH_SIZE);
+ 	for (let i = 0; i < batches; i++) {
+@@ -249,7 +265,7 @@ export async function findAiHighlights(
+ 				model: settings.model.trim(),
+ 				temperature: 0.2,
+ 				messages: [
+-					{ role: "system", content: PROMPT },
++					{ role: "system", content: prompt },
+ 					{ role: "user", content }
+ 				]
+ 			},
+diff --git a/web/src/pages/cut.vue b/web/src/pages/cut.vue
+index 2fa0e45..f96d258 100644
+--- a/web/src/pages/cut.vue
++++ b/web/src/pages/cut.vue
+@@ -178,6 +178,7 @@ const aiRunning = ref(false);
+ const aiProgress = ref("");
+ const aiError = ref<AppError>();
+ const aiResult = ref<AiHighlight[]>([]);
++const aiRequirement = ref("");
+ let aiAbort: AbortController | undefined;
+ async function runAiHighlights(): Promise<void> {
+ 	if (!fileId.value || aiRunning.value) {
+@@ -203,6 +204,7 @@ async function runAiHighlights(): Promise<void> {
+ 			(req) => systemClient.extractFrames(req),
+ 			fileId.value,
+ 			settings,
++			aiRequirement.value,
+ 			(stage, done, total) => {
+ 				aiProgress.value =
+ 					stage === "extract" ? t("cut.ai.extracting") : t("cut.ai.analyzing", { done, total });
+@@ -444,6 +446,13 @@ const toolButton =
+ 							{{ t("cut.ai.cancel") }}
+ 						</button>
+ 					</div>
++					<textarea
++						v-model="aiRequirement"
++						rows="2"
++						class="w-full rounded-md border border-border bg-surface-sunken px-2 py-1.5 text-xs focus-visible:outline-2 focus-visible:outline-accent"
++						:placeholder="t('cut.ai.requirementPlaceholder')"
++						:disabled="aiRunning"
++					/>
+ 					<p v-if="aiProgress" class="text-xs text-muted">{{ aiProgress }}</p>
+ 					<ErrorPanel v-if="aiError" :error="aiError" />
+ 					<ul v-if="aiResult.length > 0" class="flex flex-col gap-0.5 text-xs text-muted">

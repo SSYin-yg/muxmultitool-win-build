@@ -114,6 +114,12 @@ jobs:
       - name: Add AI highlight detection and model API settings
         shell: bash
         run: git apply --ignore-whitespace .zh-assets/ai-clip.patch
+      - name: Adapt preview layout to portrait or landscape video
+        shell: bash
+        run: git apply --ignore-whitespace .zh-assets/video-orientation-layout.patch
+      - name: Add demand-driven AI clipping requirement input
+        shell: bash
+        run: git apply --ignore-whitespace .zh-assets/ai-clip-requirement.patch
       - name: Install pinned Rust toolchain
         shell: bash
         run: rustup toolchain install && rustup show active-toolchain

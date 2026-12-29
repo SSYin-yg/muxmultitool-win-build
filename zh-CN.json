@@ -599,6 +599,10 @@
 				"toggleMute": "静音 / 取消静音",
 				"showShortcuts": "显示此列表"
 			}
+		},
+		"orientation": {
+			"portrait": "竖屏",
+			"landscape": "横屏"
 		}
 	},
 	"streams": {
@@ -782,7 +786,8 @@
 			"extracting": "正在抽取画面帧…",
 			"analyzing": "AI 分析中（{done}/{total} 批）…",
 			"applied": "已生成 {n} 个高光片段，可在下方微调后导出。",
-			"empty": "未识别出明显高光片段，可调整抽帧间隔或换用更强的视觉模型。"
+			"empty": "未识别出明显高光片段，可调整抽帧间隔或换用更强的视觉模型。",
+			"requirementPlaceholder": "例：每段 20～40 秒，挑情绪高点和互动密集的片段，最多 5 段"
 		},
 		"status": {
 			"idle": "",

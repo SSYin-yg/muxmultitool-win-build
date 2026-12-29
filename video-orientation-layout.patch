@@ -1,0 +1,67 @@
+diff --git a/web/src/features/player/components/PlayerView.vue b/web/src/features/player/components/PlayerView.vue
+index b4fc3ee..1c352c4 100644
+--- a/web/src/features/player/components/PlayerView.vue
++++ b/web/src/features/player/components/PlayerView.vue
+@@ -63,6 +63,26 @@ const loop = ref(false);
+ const playingRange = ref(false);
+ const shortcutsOpen = ref(false);
+ 
++// Picture geometry: the stage shrinks to the video's own aspect ratio, so a
++// portrait 9:16 source does not sit in a wide letterbox of dead black.
++const videoAspect = ref<number>();
++function onLoadedMetadata(): void {
++	const element = video.value;
++	if (element && element.videoWidth > 0 && element.videoHeight > 0) {
++		videoAspect.value = element.videoWidth / element.videoHeight;
++	}
++	sync();
++}
++const isPortrait = computed(() => (videoAspect.value ?? 16 / 9) < 1);
++const stageStyle = computed(() => {
++	const aspect = videoAspect.value ?? 16 / 9;
++	return {
++		aspectRatio: String(aspect),
++		// Fit inside both the width of the column and a 56dvh/560px height budget
++		width: `min(100%, calc(min(56dvh, 560px) * ${aspect}))`
++	};
++});
++
+ const modeKey = computed(() => {
+ 	switch (preview.session.value?.mode) {
+ 		case PreviewMode.REMUX:
+@@ -292,6 +312,7 @@ watch(
+ 		playingRange.value = false;
+ 		currentTime.value = 0;
+ 		lastTime = 0;
++		videoAspect.value = undefined;
+ 	}
+ );
+ 
+@@ -306,6 +327,9 @@ defineExpose({ seek, play, pause, stepFrames, stepKeyframes, run, currentTime: r
+ 				· {{ t("player.engine.label", { engine: engineVersion ? `${engine} ${engineVersion}` : engine }) }}
+ 			</span>
+ 			<span v-if="frameRate" class="text-xs text-muted">· {{ t("player.transport.fps", { fps: frameRate.toFixed(3) }) }}</span>
++			<span v-if="videoAspect" class="text-xs text-muted">
++				· {{ isPortrait ? t("player.orientation.portrait") : t("player.orientation.landscape") }}
++			</span>
+ 
+ 			<div class="ml-auto flex items-center gap-1">
+ 				<label class="flex items-center gap-1.5">
+@@ -338,7 +362,7 @@ defineExpose({ seek, play, pause, stepFrames, stepKeyframes, run, currentTime: r
+ 			</div>
+ 		</header>
+ 
+-		<div class="stage relative h-[min(56dvh,560px)] w-full overflow-hidden rounded-md @container">
++		<div class="stage relative mx-auto overflow-hidden rounded-md @container" :style="stageStyle">
+ 			<video
+ 				ref="video"
+ 				class="size-full object-contain"
+@@ -350,7 +374,7 @@ defineExpose({ seek, play, pause, stepFrames, stepKeyframes, run, currentTime: r
+ 				@ended="onEnded"
+ 				@seeked="sync"
+ 				@timeupdate="sync"
+-				@loadedmetadata="sync"
++				@loadedmetadata="onLoadedMetadata"
+ 				@volumechange="onVolumeChange"
+ 			/>
+ 			<PlayerSubtitleOverlay :cues="shownCues" />
