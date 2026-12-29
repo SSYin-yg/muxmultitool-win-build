@@ -1,0 +1,119 @@
+diff --git a/web/src/features/cut/components/CutSettings.vue b/web/src/features/cut/components/CutSettings.vue
+index 20906ef..b8a936f 100644
+--- a/web/src/features/cut/components/CutSettings.vue
++++ b/web/src/features/cut/components/CutSettings.vue
+@@ -1,9 +1,10 @@
+ <script setup lang="ts">
+-import type { AppError } from "~/core/libs/errors";
++import { type AppError, toAppError } from "~/core/libs/errors";
+ import { formatTimecode } from "~/core/libs/format";
+ import { type CheckSmartCutResponse, CutExport, CutMode, type PlanCutResponse, SegmentMode } from "~/generated/muxmultitool/cut/v1/cut_pb";
+ 
+ import { jobLink } from "~/core/libs/navigation";
++import { defaultOutputInFolder } from "../lib/export";
+ import type { EditorState } from "../lib/segments";
+ 
+ /**
+@@ -20,6 +21,7 @@ const {
+ 	planning = false,
+ 	planError,
+ 	output,
++	sourcePath,
+ 	submitting = false,
+ 	submitted
+ } = defineProps<{
+@@ -31,6 +33,7 @@ const {
+ 	planning?: boolean;
+ 	planError?: AppError;
+ 	output: string;
++	sourcePath: string;
+ 	submitting?: boolean;
+ 	submitted?: { id: string; name: string };
+ }>();
+@@ -58,6 +61,19 @@ const smartSummary = computed(() => {
+ });
+ const canSubmit = computed(() => plan !== undefined && !planning && !submitting && !planError);
+ 
++const picker = useFilePicker();
++async function chooseFolder(): Promise<void> {
++	try {
++		const [folder] = await picker.pickFiles({ directory: true, multiple: false });
++		if (folder) {
++			emit("update:output", defaultOutputInFolder(folder.path, sourcePath, state.export));
++		}
++	} catch (cause) {
++		error.value = toAppError(cause);
++	}
++}
++const error = ref<AppError>();
++
+ const radio = "flex items-start gap-2 text-sm";
+ const panel = "flex flex-col gap-2 rounded-md border border-border p-3";
+ </script>
+@@ -148,13 +164,23 @@ const panel = "flex flex-col gap-2 rounded-md border border-border p-3";
+ 			</label>
+ 			<label class="flex flex-col gap-1 text-sm">
+ 				{{ t("cut.export.output") }}
+-				<input
+-					type="text"
+-					class="rounded-md border border-border bg-surface px-2 py-1.5 font-mono text-xs"
+-					:value="output"
+-					spellcheck="false"
+-					@input="emit('update:output', ($event.target as HTMLInputElement).value)"
+-				/>
++				<div class="flex items-stretch gap-1">
++					<input
++						type="text"
++						class="min-w-0 flex-1 rounded-md border border-border bg-surface px-2 py-1.5 font-mono text-xs"
++						:value="output"
++						spellcheck="false"
++						@input="emit('update:output', ($event.target as HTMLInputElement).value)"
++					/>
++					<button
++						type="button"
++						class="shrink-0 rounded-md border border-border px-2 py-1.5 text-xs hover:bg-surface-sunken focus-visible:outline-2 focus-visible:outline-accent"
++						@click="chooseFolder"
++					>
++						{{ t("cut.export.chooseFolder") }}
++					</button>
++				</div>
++				<ErrorPanel v-if="error" :error="error" />
+ 				<span class="text-xs text-muted">{{
+ 					state.export === CutExport.MERGED ? t("cut.export.outputHintMerged") : t("cut.export.outputHintSeparate")
+ 				}}</span>
+diff --git a/web/src/features/cut/lib/export.ts b/web/src/features/cut/lib/export.ts
+index b4d2ad6..5310cd9 100644
+--- a/web/src/features/cut/lib/export.ts
++++ b/web/src/features/cut/lib/export.ts
+@@ -50,3 +50,19 @@ export function defaultOutput(sourcePath: string, mode: CutExport): string {
+ export function isDefaultOutput(output: string, sourcePath: string): boolean {
+ 	return output === defaultOutput(sourcePath, CutExport.MERGED) || output === defaultOutput(sourcePath, CutExport.SEPARATE_FILES);
+ }
++
++/**
++ * The output template when the user picks a folder: keep the source's name and
++ * extension, move it into `folder`, and add the `-cut` suffix plus `{n}` for
++ * separate files.
++ */
++export function defaultOutputInFolder(folder: string, sourcePath: string, mode: CutExport): string {
++	if (sourcePath === "" || folder === "") {
++		return "";
++	}
++	const { stem, extension } = splitName(sourcePath);
++	const name = mode === CutExport.MERGED ? `${stem}-cut${extension}` : `${stem}-cut-{n}${extension}`;
++	const separator = folder.includes("\\") && !folder.includes("/") ? "\\" : "/";
++	const trimmed = folder.replace(/[\\/]+$/, "");
++	return `${trimmed}${separator}${name}`;
++}
+diff --git a/web/src/pages/cut.vue b/web/src/pages/cut.vue
+index 035e3e8..3cc43dc 100644
+--- a/web/src/pages/cut.vue
++++ b/web/src/pages/cut.vue
+@@ -382,6 +382,7 @@ const toolButton =
+ 					:planning="plan.planning.value"
+ 					:plan-error="plan.error.value"
+ 					:output="output"
++					:source-path="project.sourcePath.value"
+ 					:submitting="submitting"
+ 					:submitted="submitted"
+ 					@update:segment-mode="commit({ segmentMode: $event })"
