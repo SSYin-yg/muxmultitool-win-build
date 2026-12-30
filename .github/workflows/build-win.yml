@@ -50,7 +50,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: SSYin-yg/muxmultitool-win-build
-          ref: main
+          ref: feat/studio-layout
           path: .zh-assets
       - name: Apply proto additions before codegen
         shell: bash
@@ -82,7 +82,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: SSYin-yg/muxmultitool-win-build
-          ref: main
+          ref: feat/studio-layout
           path: .zh-assets
       - name: Patch opener capability for pinned Tauri alpha
         shell: bash
@@ -120,6 +120,9 @@ jobs:
       - name: Add demand-driven AI clipping requirement input
         shell: bash
         run: git apply --ignore-whitespace .zh-assets/ai-clip-requirement.patch
+      - name: Apply CapCut-style studio cut layout
+        shell: bash
+        run: git apply --ignore-whitespace .zh-assets/studio-layout.patch
       - name: Install pinned Rust toolchain
         shell: bash
         run: rustup toolchain install && rustup show active-toolchain

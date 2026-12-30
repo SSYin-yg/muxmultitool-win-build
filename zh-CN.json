@@ -941,6 +941,15 @@
 				"end": "终点移动一帧",
 				"select": "上一个 / 下一个片段"
 			}
+		},
+		"studio": {
+			"player": "播放器",
+			"tabSegments": "片段",
+			"tabAi": "AI 剪辑",
+			"params": "切片参数",
+			"import": "导入",
+			"importHint": "视频、音频、图片，支持常见容器格式",
+			"dropHint": "拖动到时间线，或用上方按钮添加片段，开始你的大作吧~"
 		}
 	},
 	"batch": {
