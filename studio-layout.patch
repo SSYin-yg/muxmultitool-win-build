@@ -19,7 +19,7 @@ index 725da8f..f553286 100644
  	},
  	"batch": {
 diff --git a/web/src/components.d.ts b/web/src/components.d.ts
-index 792a3c4..3b5c0b1 100644
+index 792a3c4..357f77b 100644
 --- a/web/src/components.d.ts
 +++ b/web/src/components.d.ts
 @@ -43,6 +43,7 @@ declare module 'vue' {
@@ -62,6 +62,19 @@ index 792a3c4..3b5c0b1 100644
      SettingsHelp: typeof import('./core/components/SettingsHelp.vue')['default']
      SettingsSbom: typeof import('./core/components/SettingsSbom.vue')['default']
      ShellIconButton: typeof import('./core/components/ShellIconButton.vue')['default']
+@@ -154,6 +159,12 @@ declare module 'vue' {
+     StreamsRules: typeof import('./features/streams/components/StreamsRules.vue')['default']
+     StreamsShortcutsDialog: typeof import('./features/streams/components/StreamsShortcutsDialog.vue')['default']
+     StreamsTable: typeof import('./features/streams/components/StreamsTable.vue')['default']
++    StudioAiPanel: typeof import('./features/cut/components/studio/StudioAiPanel.vue')['default']
++    StudioHeader: typeof import('./features/cut/components/studio/StudioHeader.vue')['default']
++    StudioMediaPane: typeof import('./features/cut/components/studio/StudioMediaPane.vue')['default']
++    StudioParamsPane: typeof import('./features/cut/components/studio/StudioParamsPane.vue')['default']
++    StudioPreviewPane: typeof import('./features/cut/components/studio/StudioPreviewPane.vue')['default']
++    StudioTimelinePane: typeof import('./features/cut/components/studio/StudioTimelinePane.vue')['default']
+     ThemeFamilyPicker: typeof import('./core/components/ThemeFamilyPicker.vue')['default']
+     ThemeSwatch: typeof import('./core/components/ThemeSwatch.vue')['default']
+     ThemeVariantPicker: typeof import('./core/components/ThemeVariantPicker.vue')['default']
 diff --git a/web/src/core/composables/useSystemStatus.test.ts b/web/src/core/composables/useSystemStatus.test.ts
 index 514e208..5e77396 100644
 --- a/web/src/core/composables/useSystemStatus.test.ts
@@ -349,611 +362,803 @@ index 51e6cb4..cc0693d 100644
  }
  .segment-keep {
  	background: color-mix(in srgb, var(--mmt-accent) 25%, transparent);
-diff --git a/web/src/features/player/components/PlayerView.vue b/web/src/features/player/components/PlayerView.vue
-index 1c352c4..97d35fa 100644
---- a/web/src/features/player/components/PlayerView.vue
-+++ b/web/src/features/player/components/PlayerView.vue
-@@ -24,7 +24,8 @@ import { frameIndex, frameStart } from "../lib/timecode";
- const {
- 	fileId,
- 	keyframes = [],
--	frameRate: frameRateOverride
-+	frameRate: frameRateOverride,
-+	fill = false
- } = defineProps<{
- 	/** The file, as FilesService names it (or, until it issues ids, its absolute path in a media root). */
- 	fileId: string;
-@@ -32,6 +33,8 @@ const {
- 	keyframes?: readonly number[];
- 	/** Overrides the frame rate from the stream report. */
- 	frameRate?: number;
-+	/** Letterbox the picture inside a host-bounded box instead of a fixed height budget. */
-+	fill?: boolean;
- }>();
- const range = defineModel<PlayerRange>("range", { default: () => ({}) });
- const emit = defineEmits<{ timeupdate: [seconds: number] }>();
-@@ -76,11 +79,16 @@ function onLoadedMetadata(): void {
- const isPortrait = computed(() => (videoAspect.value ?? 16 / 9) < 1);
- const stageStyle = computed(() => {
- 	const aspect = videoAspect.value ?? 16 / 9;
--	return {
-+	const base = {
- 		aspectRatio: String(aspect),
--		// Fit inside both the width of the column and a 56dvh/560px height budget
--		width: `min(100%, calc(min(56dvh, 560px) * ${aspect}))`
--	};
-+		"--stage-aspect": String(aspect)
-+	} as Record<string, string>;
-+	if (fill) {
-+		// Fill mode: CSS letterboxes the stage inside the host-bounded box (see .stage-fill)
-+		return base;
-+	}
-+	// Standalone: fit inside both the width of the column and a 56dvh/560px height budget
-+	return { ...base, width: `min(100%, calc(min(56dvh, 560px) * ${aspect}))` };
- });
- 
- const modeKey = computed(() => {
-@@ -320,7 +328,7 @@ defineExpose({ seek, play, pause, stepFrames, stepKeyframes, run, currentTime: r
- </script>
- 
- <template>
--	<section class="flex flex-col gap-2">
-+	<section class="flex min-h-0 flex-col gap-2" :class="fill ? 'flex-1' : ''">
- 		<header class="flex flex-wrap items-center gap-2 text-sm">
- 			<span class="text-muted">{{ t(`player.mode.${modeKey}`) }}</span>
- 			<span v-if="engine" class="text-xs text-muted">
-@@ -362,32 +370,34 @@ defineExpose({ seek, play, pause, stepFrames, stepKeyframes, run, currentTime: r
- 			</div>
- 		</header>
- 
--		<div class="stage relative mx-auto overflow-hidden rounded-md @container" :style="stageStyle">
--			<video
--				ref="video"
--				class="size-full object-contain"
--				playsinline
--				preload="auto"
--				@click="run('togglePlay')"
--				@play="onPlay"
--				@pause="onPause"
--				@ended="onEnded"
--				@seeked="sync"
--				@timeupdate="sync"
--				@loadedmetadata="onLoadedMetadata"
--				@volumechange="onVolumeChange"
--			/>
--			<PlayerSubtitleOverlay :cues="shownCues" />
--			<!-- A host may draw over the picture, e.g. the crop overlay of the Images screen -->
--			<slot name="overlay" />
--			<div
--				v-if="preview.status.value === 'starting' || engine === 'none' || fatal"
--				class="notice absolute inset-0 flex items-center justify-center p-6 text-center text-sm"
--				:class="{ 'notice-opaque': engine === 'none' || fatal }"
--			>
--				<p v-if="engine === 'none'" class="max-w-prose">{{ t("player.engine.none") }}</p>
--				<p v-else-if="fatal" class="max-w-prose">{{ t("player.fatal", { detail: fatal }) }}</p>
--				<p v-else>{{ t("player.starting") }}</p>
-+		<div class="flex min-h-0 flex-1 items-center justify-center overflow-hidden" :style="fill ? { containerType: 'size' } : undefined">
-+			<div class="stage relative overflow-hidden rounded-md @container" :class="{ 'stage-fill': fill }" :style="stageStyle">
-+				<video
-+					ref="video"
-+					class="size-full object-contain"
-+					playsinline
-+					preload="auto"
-+					@click="run('togglePlay')"
-+					@play="onPlay"
-+					@pause="onPause"
-+					@ended="onEnded"
-+					@seeked="sync"
-+					@timeupdate="sync"
-+					@loadedmetadata="onLoadedMetadata"
-+					@volumechange="onVolumeChange"
-+				/>
-+				<PlayerSubtitleOverlay :cues="shownCues" />
-+				<!-- A host may draw over the picture, e.g. the crop overlay of the Images screen -->
-+				<slot name="overlay" />
-+				<div
-+					v-if="preview.status.value === 'starting' || engine === 'none' || fatal"
-+					class="notice absolute inset-0 flex items-center justify-center p-6 text-center text-sm"
-+					:class="{ 'notice-opaque': engine === 'none' || fatal }"
-+				>
-+					<p v-if="engine === 'none'" class="max-w-prose">{{ t("player.engine.none") }}</p>
-+					<p v-else-if="fatal" class="max-w-prose">{{ t("player.fatal", { detail: fatal }) }}</p>
-+					<p v-else>{{ t("player.starting") }}</p>
-+				</div>
- 			</div>
- 		</div>
- 
-@@ -418,6 +428,11 @@ defineExpose({ seek, play, pause, stepFrames, stepKeyframes, run, currentTime: r
- .stage {
- 	background: #000;
- }
-+/* Fill mode: letterbox inside the host-bounded box using its container size */
-+.stage-fill {
-+	width: min(100cqw, calc(100cqh * var(--stage-aspect, 1.7778)));
-+	height: min(100cqh, calc(100cqw / var(--stage-aspect, 1.7778)));
-+}
- .notice {
- 	color: #fff;
- 	background: rgb(0 0 0 / 0.4);
-diff --git a/web/src/pages/cut.vue b/web/src/pages/cut.vue
-index f96d258..e076cfe 100644
---- a/web/src/pages/cut.vue
-+++ b/web/src/pages/cut.vue
-@@ -206,8 +206,7 @@ async function runAiHighlights(): Promise<void> {
- 			settings,
- 			aiRequirement.value,
- 			(stage, done, total) => {
--				aiProgress.value =
--					stage === "extract" ? t("cut.ai.extracting") : t("cut.ai.analyzing", { done, total });
-+				aiProgress.value = stage === "extract" ? t("cut.ai.extracting") : t("cut.ai.analyzing", { done, total });
- 			},
- 			aiAbort.signal
- 		);
-@@ -216,11 +215,13 @@ async function runAiHighlights(): Promise<void> {
- 			aiProgress.value = t("cut.ai.empty");
- 			return;
- 		}
--		setSegments(highlights.map((highlight, index) => ({
--			id: index + 1,
--			start: highlight.start,
--			end: highlight.end
--		})));
-+		setSegments(
-+			highlights.map((highlight, index) => ({
-+				id: index + 1,
-+				start: highlight.start,
-+				end: highlight.end
-+			}))
-+		);
- 		selectedId.value = undefined;
- 		aiProgress.value = t("cut.ai.applied", { n: highlights.length });
- 	} catch (cause) {
-@@ -302,7 +303,9 @@ async function exportCut(): Promise<void> {
- async function openFile(): Promise<void> {
- 	error.value = undefined;
- 	try {
--		const [file] = await picker.pickFiles({ extensions: ["3gp", "avi", "flv", "m2ts", "m4v", "mkv", "mov", "mp4", "mpeg", "mpg", "mts", "ogv", "ts", "vob", "webm", "wmv"] });
-+		const [file] = await picker.pickFiles({
-+			extensions: ["3gp", "avi", "flv", "m2ts", "m4v", "mkv", "mov", "mp4", "mpeg", "mpg", "mts", "ogv", "ts", "vob", "webm", "wmv"]
-+		});
- 		// The query carries the entry id, the only form the services accept; a file that is gone gives no entry
- 		const [entry] = file ? await entriesForPicked(filesClient, picker.mode, [file]) : [];
- 		if (entry) {
-@@ -321,183 +324,408 @@ watch(fileId, () => {
- 	error.value = undefined;
- });
- 
--const toolButton =
--	"flex h-8 items-center gap-1.5 rounded-md border border-border px-2 text-sm hover:bg-surface-sunken focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-50";
-+// Workspace layout (media-editor style): the centre panel switches between the segment list and AI clipping
-+const workspaceTab = ref<"segments" | "ai">("segments");
-+const canExportTop = computed(() => plan.plan.value !== undefined && !plan.planning.value && !submitting.value && !plan.error.value);
- </script>
- 
- <template>
--	<section class="flex flex-col gap-4 p-6">
--		<header class="flex flex-wrap items-center gap-3">
--			<h2 class="text-xl font-bold">{{ t("nav.cut") }}</h2>
--			<button
--				type="button"
--				class="rounded-md bg-accent px-3 py-1.5 text-sm text-on-accent focus-visible:outline-2 focus-visible:outline-accent"
--				@click="openFile"
--			>
-+	<section class="cut-studio flex h-full min-h-0 flex-col overflow-hidden">
-+		<!-- Title strip: project actions and status, the way the editor keeps them in one thin bar -->
-+		<header class="flex h-11 shrink-0 items-center gap-2 border-b border-border px-3">
-+			<h2 class="text-sm font-semibold">{{ t("nav.cut") }}</h2>
-+			<button type="button" class="studio-btn" @click="openFile">
-+				<i-ph-folder-open class="size-4" aria-hidden="true" />
- 				{{ t("pages.cut.open") }}
- 			</button>
--			<span v-if="fileId" class="truncate font-mono text-xs text-muted" :title="project.sourcePath.value || fileId">
-+			<span v-if="fileId" class="min-w-0 truncate font-mono text-xs text-muted" :title="project.sourcePath.value || fileId">
- 				{{ project.sourcePath.value || fileId }}
- 			</span>
- 			<span
- 				v-if="fileId"
--				class="ml-auto text-xs"
-+				class="ml-auto shrink-0 text-xs"
- 				:class="statusKey === 'error' || statusKey === 'missing' ? 'text-danger' : statusKey === 'changed' ? 'text-warning' : 'text-muted'"
- 				role="status"
- 			>
- 				{{ t(`cut.status.${statusKey}`) }}
- 			</span>
-+			<button type="button" class="studio-btn-accent" :disabled="!fileId || submitting || !canExportTop" @click="exportCut">
-+				<i-ph-export class="size-4" aria-hidden="true" />
-+				{{ t("cut.export.start") }}
+diff --git a/web/src/features/cut/components/studio/StudioAiPanel.vue b/web/src/features/cut/components/studio/StudioAiPanel.vue
+new file mode 100644
+index 0000000..cefb2db
+--- /dev/null
++++ b/web/src/features/cut/components/studio/StudioAiPanel.vue
+@@ -0,0 +1,54 @@
++<script setup lang="ts">
++import type { AppError } from "~/core/libs/errors";
++import { formatTimecode } from "~/core/libs/format";
++import type { AiHighlight } from "~/features/cut/lib/aiClip";
++
++const props = defineProps<{
++	fileId?: string;
++	requirement: string;
++	running: boolean;
++	progress: string;
++	error?: AppError;
++	result: AiHighlight[];
++}>();
++
++const emit = defineEmits<{
++	"update:requirement": [value: string];
++	start: [];
++	cancel: [];
++	seek: [seconds: number];
++}>();
++
++const { t } = useI18n();
++</script>
++
++<template>
++	<div class="flex flex-col gap-2">
++		<textarea
++			:value="props.requirement"
++			rows="3"
++			class="studio-input w-full resize-y"
++			:placeholder="t('cut.ai.requirementPlaceholder')"
++			:disabled="props.running"
++			@input="emit('update:requirement', ($event.target as HTMLTextAreaElement).value)"
++		/>
++		<div class="flex items-center gap-2">
++			<button v-if="!props.running" type="button" class="studio-btn-accent" :disabled="!props.fileId" @click="emit('start')">
++				<i-ph-sparkle class="size-4" aria-hidden="true" />
++				{{ t("cut.ai.start") }}
 +			</button>
- 		</header>
--		<ErrorPanel v-if="error" :error="error" class="max-w-prose" />
--		<ErrorPanel v-if="project.error.value" :error="project.error.value" class="max-w-prose" />
- 
--		<template v-if="fileId">
--			<PlayerView
--				ref="player"
--				:key="fileId"
--				v-model:range="range"
--				:file-id="fileId"
--				:keyframes="keyframes.times.value"
--				class="max-w-5xl"
--				@timeupdate="currentTime = $event"
--			/>
-+		<div v-if="error || project.error.value" class="shrink-0 border-b border-border p-2">
-+			<ErrorPanel v-if="error" :error="error" />
-+			<ErrorPanel v-else-if="project.error.value" :error="project.error.value" />
++			<button v-else type="button" class="studio-btn" @click="emit('cancel')">
++				{{ t("cut.ai.cancel") }}
++			</button>
++			<span v-if="props.progress" class="text-xs text-muted">{{ props.progress }}</span>
 +		</div>
- 
--			<div class="flex flex-wrap items-center gap-2">
--				<ShellTooltip :text="t('cut.actions.undoHint')">
--					<button type="button" :class="toolButton" :disabled="!project.canUndo.value" @click="run('undo')">
--						<i-ph-arrow-counter-clockwise class="size-4" aria-hidden="true" />
--						{{ t("cut.actions.undo") }}
--					</button>
--				</ShellTooltip>
--				<ShellTooltip :text="t('cut.actions.redoHint')">
--					<button type="button" :class="toolButton" :disabled="!project.canRedo.value" @click="run('redo')">
--						<i-ph-arrow-clockwise class="size-4" aria-hidden="true" />
--						{{ t("cut.actions.redo") }}
--					</button>
--				</ShellTooltip>
--				<span class="mx-1 h-5 w-px bg-border" aria-hidden="true" />
--				<ShellTooltip :text="t('cut.actions.addHint')">
--					<button type="button" :class="toolButton" :disabled="!(duration > 0)" @click="run('addSegment')">
--						<i-ph-plus class="size-4" aria-hidden="true" />
--						{{ range.start !== undefined && range.end !== undefined ? t("cut.actions.addRange") : t("cut.actions.add") }}
--					</button>
--				</ShellTooltip>
--				<ShellTooltip :text="t('cut.actions.splitHint')">
--					<button type="button" :class="toolButton" :disabled="!segmentAt(state.segments, currentTime)" @click="run('splitAtPlayhead')">
--						<i-ph-scissors class="size-4" aria-hidden="true" />
--						{{ t("cut.actions.split") }}
--					</button>
--				</ShellTooltip>
--				<ShellTooltip :text="t('cut.actions.deleteHint')">
--					<button type="button" :class="toolButton" :disabled="!selected" @click="run('deleteSegment')">
--						<i-ph-trash class="size-4" aria-hidden="true" />
--						{{ t("cut.actions.delete") }}
--					</button>
--				</ShellTooltip>
--				<ShellIconButton class="ml-auto" :label="t('cut.shortcuts.open')" @click="shortcutsOpen = true">
--					<i-ph-keyboard />
--				</ShellIconButton>
-+		<div class="flex min-h-0 flex-1">
-+			<!-- Left: the preview player, full height like an editor's monitor -->
-+			<div class="flex w-[38%] min-w-[280px] shrink-0 flex-col border-r border-border">
-+				<div class="flex h-9 shrink-0 items-center gap-2 border-b border-border px-3">
-+					<i-ph-monitor-play class="size-4 text-accent" aria-hidden="true" />
-+					<span class="truncate text-xs text-muted" :title="project.sourcePath.value || fileId">
-+						{{ t("cut.studio.player") }}{{ project.sourcePath.value ? ` · ${project.sourcePath.value.split(/[\\/]/).pop()}` : "" }}
-+					</span>
-+				</div>
-+				<div class="flex min-h-0 flex-1 flex-col p-2">
-+					<template v-if="fileId">
-+						<PlayerView
-+							ref="player"
-+							:key="fileId"
-+							fill
-+							v-model:range="range"
-+							:file-id="fileId"
-+							:keyframes="keyframes.times.value"
-+							@timeupdate="currentTime = $event"
-+						/>
-+					</template>
-+					<div v-else class="flex min-h-0 flex-1 items-center justify-center text-sm text-muted">
-+						{{ t("cut.studio.importHint") }}
-+					</div>
-+				</div>
- 			</div>
- 
--			<CutTimeline
--				ref="timeline"
--				v-model:selected-id="selectedId"
--				v-model:audio-index="audioIndex"
--				:duration="duration"
--				:frame-rate="frameRate"
--				:current-time="currentTime"
--				:segments="state.segments"
--				:remove-mode="state.segmentMode === SegmentMode.REMOVE"
--				:keyframes="keyframes.times.value"
--				:keyframes-loading="keyframes.loading.value"
--				:sheet="thumbnails.sheet.value"
--				:sprites-ready="thumbnails.spritesReady.value"
--				:peaks="waveform.peaks.value"
--				:audio-streams="audioStreams"
--				@seek="seek"
--				@create="create"
--				@move="(id, start) => setSegments(moveSegment(state.segments, id, start, duration))"
--				@resize="(id, edge, seconds) => setSegments(resizeSegment(state.segments, id, edge, seconds, duration, minLength))"
--				@visible="visible = $event"
--			/>
--			<ErrorPanel v-if="keyframes.error.value" :error="keyframes.error.value" class="max-w-prose" />
--			<ErrorPanel v-else-if="thumbnails.error.value" :error="thumbnails.error.value" class="max-w-prose" />
--			<ErrorPanel v-else-if="waveform.error.value" :error="waveform.error.value" class="max-w-prose" />
-+			<!-- Right region: media / parameters on top, timeline below -->
-+			<div class="flex min-w-0 flex-1 flex-col">
-+				<div class="flex min-h-0 flex-1 border-b border-border">
-+					<!-- Centre: the media column, tabs over content like the editor's material panel -->
-+					<div class="flex min-w-0 flex-[1.35] flex-col border-r border-border">
-+						<div class="flex h-10 shrink-0 items-center gap-1 border-b border-border px-2">
-+							<button
-+								type="button"
-+								class="studio-tab"
-+								:class="{ 'studio-tab-active': workspaceTab === 'segments' }"
-+								@click="workspaceTab = 'segments'"
-+							>
-+								<i-ph-scissors class="size-4" aria-hidden="true" />
-+								{{ t("cut.studio.tabSegments") }}
-+							</button>
-+							<button type="button" class="studio-tab" :class="{ 'studio-tab-active': workspaceTab === 'ai' }" @click="workspaceTab = 'ai'">
-+								<i-ph-sparkle class="size-4" aria-hidden="true" />
-+								{{ t("cut.studio.tabAi") }}
-+							</button>
-+							<span class="ml-auto pr-1 text-xs text-muted">{{ t("cut.segments.title") }} {{ state.segments.length }}</span>
-+						</div>
- 
--			<div class="grid gap-6 lg:grid-cols-[minmax(0,3fr)_minmax(18rem,2fr)]">
--				<section class="flex flex-col gap-2" :aria-label="t('cut.segments.title')">
--					<div class="flex items-center justify-between gap-2">
--						<h3 class="font-bold">{{ t("cut.segments.title") }}</h3>
--						<button
--							v-if="!aiRunning"
--							type="button"
--							class="rounded-md border border-border px-2.5 py-1 text-xs hover:bg-surface-sunken focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50"
--							:disabled="!fileId"
--							@click="runAiHighlights"
--						>
--							{{ t("cut.ai.start") }}
--						</button>
--						<button
--							v-else
--							type="button"
--							class="rounded-md border border-border px-2.5 py-1 text-xs hover:bg-surface-sunken"
--							@click="cancelAiHighlights"
-+						<div class="min-h-0 flex-1 overflow-auto p-2">
-+							<template v-if="fileId">
-+								<template v-if="workspaceTab === 'segments'">
-+									<CutSegmentTable
-+										v-model:selected-id="selectedId"
-+										:segments="state.segments"
-+										:duration="duration"
-+										:file-id="fileId"
-+										@remove="remove"
-+										@seek="seek"
-+										@times="(id, start, end) => setSegments(setSegmentTimes(state.segments, id, start, end))"
-+									/>
-+								</template>
-+								<template v-else>
-+									<div class="flex flex-col gap-2">
-+										<textarea
-+											v-model="aiRequirement"
-+											rows="3"
-+											class="studio-input w-full resize-y"
-+											:placeholder="t('cut.ai.requirementPlaceholder')"
-+											:disabled="aiRunning"
-+										/>
-+										<div class="flex items-center gap-2">
-+											<button v-if="!aiRunning" type="button" class="studio-btn-accent" :disabled="!fileId" @click="runAiHighlights">
-+												<i-ph-sparkle class="size-4" aria-hidden="true" />
-+												{{ t("cut.ai.start") }}
-+											</button>
-+											<button v-else type="button" class="studio-btn" @click="cancelAiHighlights">
-+												{{ t("cut.ai.cancel") }}
-+											</button>
-+											<span v-if="aiProgress" class="text-xs text-muted">{{ aiProgress }}</span>
-+										</div>
-+										<ErrorPanel v-if="aiError" :error="aiError" />
-+										<ul v-if="aiResult.length > 0" class="flex flex-col gap-1">
-+											<li v-for="(item, index) in aiResult" :key="index" class="studio-row cursor-pointer" @click="seek(item.start)">
-+												<i-ph-play class="size-3.5 shrink-0 text-accent" aria-hidden="true" />
-+												<span class="font-mono text-xs tabular-nums"
-+													>{{ formatTimecode(item.start) }} – {{ formatTimecode(item.end) }}</span
-+												>
-+												<span v-if="item.reason" class="truncate text-xs text-muted">{{ item.reason }}</span>
-+											</li>
-+										</ul>
-+									</div>
-+								</template>
-+							</template>
-+							<!-- No file yet: the import card, the editor's empty material well -->
-+							<button
-+								v-else
-+								type="button"
-+								class="studio-drop mx-auto flex h-full min-h-[10rem] w-full max-w-sm flex-col items-center justify-center gap-2 rounded-lg"
-+								@click="openFile"
-+							>
-+								<span class="flex size-11 items-center justify-center rounded-full bg-accent text-on-accent">
-+									<i-ph-plus class="size-6" aria-hidden="true" />
-+								</span>
-+								<span class="text-sm font-semibold">{{ t("cut.studio.import") }}</span>
-+								<span class="text-xs text-muted">{{ t("cut.studio.importHint") }}</span>
-+							</button>
-+						</div>
-+					</div>
++		<ErrorPanel v-if="props.error" :error="props.error" />
++		<ul v-if="props.result.length > 0" class="flex flex-col gap-1">
++			<li v-for="(item, index) in props.result" :key="index" class="studio-row cursor-pointer" @click="emit('seek', item.start)">
++				<i-ph-play class="size-3.5 shrink-0 text-accent" aria-hidden="true" />
++				<span class="font-mono text-xs tabular-nums">{{ formatTimecode(item.start) }} – {{ formatTimecode(item.end) }}</span>
++				<span v-if="item.reason" class="truncate text-xs text-muted">{{ item.reason }}</span>
++			</li>
++		</ul>
++	</div>
++</template>
+diff --git a/web/src/features/cut/components/studio/StudioHeader.vue b/web/src/features/cut/components/studio/StudioHeader.vue
+new file mode 100644
+index 0000000..fad50ef
+--- /dev/null
++++ b/web/src/features/cut/components/studio/StudioHeader.vue
+@@ -0,0 +1,43 @@
++<script setup lang="ts">
++import type { CutStatusKey } from "~/features/cut/composables/useCutProject";
 +
-+					<!-- Right: the parameters column (草稿参数) -->
-+					<div class="flex w-[34%] min-w-[230px] shrink-0 flex-col">
-+						<div class="flex h-10 shrink-0 items-center border-b border-border px-3">
-+							<span class="text-sm font-semibold">{{ t("cut.studio.params") }}</span>
-+						</div>
-+						<div class="min-h-0 flex-1 overflow-auto">
-+							<CutSettings
-+								:state="state"
-+								:duration="duration"
-+								:smart="smart.check.value"
-+								:smart-checking="smart.checking.value"
-+								:plan="plan.plan.value"
-+								:planning="plan.planning.value"
-+								:plan-error="plan.error.value"
-+								:output="output"
-+								:source-path="project.sourcePath.value"
-+								:submitting="submitting"
-+								:submitted="submitted"
-+								@update:segment-mode="commit({ segmentMode: $event })"
-+								@update:cut-mode="commit({ cutMode: $event })"
-+								@update:export="setExport"
-+								@update:output="output = $event"
-+								@split="splitOpen = true"
-+								@export="exportCut"
-+							/>
-+						</div>
-+					</div>
-+				</div>
++defineProps<{
++	fileId?: string;
++	sourcePath?: string;
++	statusKey: CutStatusKey;
++	canExport: boolean;
++	submitting: boolean;
++}>();
 +
-+				<!-- Bottom: the timeline track well; height follows the fixed lane stack, no empty well -->
-+				<div class="flex shrink-0 flex-col">
-+					<div class="flex h-10 shrink-0 items-center gap-1 border-b border-border px-2">
-+						<ShellTooltip :text="t('cut.actions.addHint')">
-+							<button type="button" class="studio-icon" :disabled="!fileId || !(duration > 0)" @click="run('addSegment')">
-+								<i-ph-plus />
-+							</button>
-+						</ShellTooltip>
-+						<span class="mx-1 h-5 w-px bg-border" aria-hidden="true" />
-+						<ShellTooltip :text="t('cut.actions.undoHint')">
-+							<button type="button" class="studio-icon" :disabled="!project.canUndo.value" @click="run('undo')">
-+								<i-ph-arrow-counter-clockwise />
-+							</button>
-+						</ShellTooltip>
-+						<ShellTooltip :text="t('cut.actions.redoHint')">
-+							<button type="button" class="studio-icon" :disabled="!project.canRedo.value" @click="run('redo')">
-+								<i-ph-arrow-clockwise />
-+							</button>
-+						</ShellTooltip>
-+						<span class="mx-1 h-5 w-px bg-border" aria-hidden="true" />
-+						<ShellTooltip :text="t('cut.actions.splitHint')">
-+							<button
-+								type="button"
-+								class="studio-icon"
-+								:disabled="!fileId || !segmentAt(state.segments, currentTime)"
-+								@click="run('splitAtPlayhead')"
-+							>
-+								<i-ph-scissors />
-+							</button>
-+						</ShellTooltip>
-+						<ShellTooltip :text="t('cut.actions.deleteHint')">
-+							<button type="button" class="studio-icon" :disabled="!selected" @click="run('deleteSegment')">
-+								<i-ph-trash />
-+							</button>
-+						</ShellTooltip>
-+						<span class="mx-1 h-5 w-px bg-border" aria-hidden="true" />
-+						<ShellTooltip :text="t('cut.timeline.zoomOut')">
-+							<button type="button" class="studio-icon" :disabled="!fileId" @click="run('zoomOut')">
-+								<i-ph-magnifying-glass-minus />
-+							</button>
-+						</ShellTooltip>
-+						<ShellTooltip :text="t('cut.timeline.fit')">
-+							<button type="button" class="studio-icon" :disabled="!fileId" @click="run('zoomFit')">
-+								<i-ph-arrows-horizontal />
-+							</button>
-+						</ShellTooltip>
-+						<ShellTooltip :text="t('cut.timeline.zoomIn')">
-+							<button type="button" class="studio-icon" :disabled="!fileId" @click="run('zoomIn')">
-+								<i-ph-magnifying-glass-plus />
-+							</button>
-+						</ShellTooltip>
-+						<ShellIconButton class="ml-auto" :label="t('cut.shortcuts.open')" @click="shortcutsOpen = true">
-+							<i-ph-keyboard />
-+						</ShellIconButton>
-+					</div>
-+					<div class="relative min-h-0 flex-1">
-+						<CutTimeline
-+							ref="timeline"
-+							v-model:selected-id="selectedId"
-+							v-model:audio-index="audioIndex"
-+							:duration="duration"
-+							:frame-rate="frameRate"
-+							:current-time="currentTime"
-+							:segments="state.segments"
-+							:remove-mode="state.segmentMode === SegmentMode.REMOVE"
-+							:keyframes="keyframes.times.value"
-+							:keyframes-loading="keyframes.loading.value"
-+							:sheet="thumbnails.sheet.value"
-+							:sprites-ready="thumbnails.spritesReady.value"
-+							:peaks="waveform.peaks.value"
-+							:audio-streams="audioStreams"
-+							@seek="seek"
-+							@create="create"
-+							@move="(id, start) => setSegments(moveSegment(state.segments, id, start, duration))"
-+							@resize="(id, edge, seconds) => setSegments(resizeSegment(state.segments, id, edge, seconds, duration, minLength))"
-+							@visible="visible = $event"
-+						/>
-+						<p
-+							v-if="fileId && state.segments.length === 0"
-+							class="pointer-events-none absolute inset-x-0 bottom-3 text-center text-xs text-muted"
- 						>
--							{{ t("cut.ai.cancel") }}
--						</button>
-+							{{ t("cut.studio.dropHint") }}
-+						</p>
- 					</div>
--					<textarea
--						v-model="aiRequirement"
--						rows="2"
--						class="w-full rounded-md border border-border bg-surface-sunken px-2 py-1.5 text-xs focus-visible:outline-2 focus-visible:outline-accent"
--						:placeholder="t('cut.ai.requirementPlaceholder')"
--						:disabled="aiRunning"
--					/>
--					<p v-if="aiProgress" class="text-xs text-muted">{{ aiProgress }}</p>
--					<ErrorPanel v-if="aiError" :error="aiError" />
--					<ul v-if="aiResult.length > 0" class="flex flex-col gap-0.5 text-xs text-muted">
--						<li v-for="(item, index) in aiResult" :key="index">
--							{{ formatTimecode(item.start) }} – {{ formatTimecode(item.end) }}
--							<span v-if="item.reason"> · {{ item.reason }}</span>
--						</li>
--					</ul>
--					<CutSegmentTable
--						v-model:selected-id="selectedId"
--						:segments="state.segments"
--						:duration="duration"
--						:file-id="fileId"
--						@remove="remove"
--						@seek="seek"
--						@times="(id, start, end) => setSegments(setSegmentTimes(state.segments, id, start, end))"
--					/>
--				</section>
--				<CutSettings
--					:state="state"
--					:duration="duration"
--					:smart="smart.check.value"
--					:smart-checking="smart.checking.value"
--					:plan="plan.plan.value"
--					:planning="plan.planning.value"
--					:plan-error="plan.error.value"
--					:output="output"
--					:source-path="project.sourcePath.value"
--					:submitting="submitting"
--					:submitted="submitted"
--					@update:segment-mode="commit({ segmentMode: $event })"
--					@update:cut-mode="commit({ cutMode: $event })"
--					@update:export="setExport"
--					@update:output="output = $event"
--					@split="splitOpen = true"
--					@export="exportCut"
--				/>
-+					<div v-if="keyframes.error.value || thumbnails.error.value || waveform.error.value" class="shrink-0 border-t border-border p-2">
-+						<ErrorPanel v-if="keyframes.error.value" :error="keyframes.error.value" />
-+						<ErrorPanel v-else-if="thumbnails.error.value" :error="thumbnails.error.value" />
-+						<ErrorPanel v-else-if="waveform.error.value" :error="waveform.error.value" />
-+					</div>
-+				</div>
- 			</div>
++const emit = defineEmits<{
++	open: [];
++	export: [];
++}>();
++
++const { t } = useI18n();
++</script>
++
++<template>
++	<header class="flex h-11 shrink-0 items-center gap-2 border-b border-border px-3">
++		<h2 class="text-sm font-semibold">{{ t("nav.cut") }}</h2>
++		<button type="button" class="studio-btn" @click="emit('open')">
++			<i-ph-folder-open class="size-4" aria-hidden="true" />
++			{{ t("pages.cut.open") }}
++		</button>
++		<span v-if="fileId" class="min-w-0 truncate font-mono text-xs text-muted" :title="sourcePath || fileId">
++			{{ sourcePath || fileId }}
++		</span>
++		<span
++			v-if="fileId"
++			class="ml-auto shrink-0 text-xs"
++			:class="statusKey === 'error' || statusKey === 'missing' ? 'text-danger' : statusKey === 'changed' ? 'text-warning' : 'text-muted'"
++			role="status"
++		>
++			{{ t(`cut.status.${statusKey}`) }}
++		</span>
++		<button type="button" class="studio-btn-accent" :disabled="!fileId || submitting || !canExport" @click="emit('export')">
++			<i-ph-export class="size-4" aria-hidden="true" />
++			{{ t("cut.export.start") }}
++		</button>
++	</header>
++</template>
+diff --git a/web/src/features/cut/components/studio/StudioMediaPane.vue b/web/src/features/cut/components/studio/StudioMediaPane.vue
+new file mode 100644
+index 0000000..e781533
+--- /dev/null
++++ b/web/src/features/cut/components/studio/StudioMediaPane.vue
+@@ -0,0 +1,95 @@
++<script setup lang="ts">
++import type { AppError } from "~/core/libs/errors";
++import type { AiHighlight } from "~/features/cut/lib/aiClip";
++import type { EditorState } from "~/features/cut/lib/segments";
++import StudioAiPanel from "./StudioAiPanel.vue";
++
++const props = defineProps<{
++	fileId?: string;
++	segments: EditorState["segments"];
++	duration: number;
++	selectedId?: number;
++	aiRequirement: string;
++	aiRunning: boolean;
++	aiProgress: string;
++	aiError?: AppError;
++	aiResult: AiHighlight[];
++}>();
++
++const emit = defineEmits<{
++	"update:selected-id": [value: number | undefined];
++	"update:ai-requirement": [value: string];
++	remove: [id: number];
++	seek: [seconds: number];
++	times: [id: number, start: number, end: number];
++	runAi: [];
++	cancelAi: [];
++	open: [];
++}>();
++
++const { t } = useI18n();
++const workspaceTab = ref<"segments" | "ai">("segments");
++</script>
++
++<template>
++	<div class="flex min-w-0 flex-[1.35] flex-col border-r border-border">
++		<div class="flex h-10 shrink-0 items-center gap-1 border-b border-border px-2">
++			<button
++				type="button"
++				class="studio-tab"
++				:class="{ 'studio-tab-active': workspaceTab === 'segments' }"
++				@click="workspaceTab = 'segments'"
++			>
++				<i-ph-scissors class="size-4" aria-hidden="true" />
++				{{ t("cut.studio.tabSegments") }}
++			</button>
++			<button type="button" class="studio-tab" :class="{ 'studio-tab-active': workspaceTab === 'ai' }" @click="workspaceTab = 'ai'">
++				<i-ph-sparkle class="size-4" aria-hidden="true" />
++				{{ t("cut.studio.tabAi") }}
++			</button>
++			<span class="ml-auto pr-1 text-xs text-muted">{{ t("cut.segments.title") }} {{ props.segments.length }}</span>
 +		</div>
- 
--			<CutSplitDialog v-model:open="splitOpen" :file-id="fileId" :output="output" @apply="applySplit" />
--			<CutShortcutsDialog v-model:open="shortcutsOpen" />
--		</template>
--		<template v-else>
--			<p class="max-w-prose text-muted">{{ t("pages.cut.description") }}</p>
--			<p class="text-sm text-muted">{{ t("pages.cut.empty") }}</p>
--		</template>
-+		<CutSplitDialog v-if="fileId" v-model:open="splitOpen" :file-id="fileId" :output="output" @apply="applySplit" />
-+		<CutShortcutsDialog v-model:open="shortcutsOpen" />
- 	</section>
- </template>
 +
-+<style scoped>
++		<div class="min-h-0 flex-1 overflow-auto p-2">
++			<template v-if="props.fileId">
++				<CutSegmentTable
++					v-if="workspaceTab === 'segments'"
++					:selected-id="props.selectedId"
++					:segments="props.segments"
++					:duration="props.duration"
++					:file-id="props.fileId"
++					@update:selected-id="emit('update:selected-id', $event)"
++					@remove="emit('remove', $event)"
++					@seek="emit('seek', $event)"
++					@times="(id, start, end) => emit('times', id, start, end)"
++				/>
++				<StudioAiPanel
++					v-else
++					:file-id="props.fileId"
++					:requirement="props.aiRequirement"
++					:running="props.aiRunning"
++					:progress="props.aiProgress"
++					:error="props.aiError"
++					:result="props.aiResult"
++					@update:requirement="emit('update:ai-requirement', $event)"
++					@start="emit('runAi')"
++					@cancel="emit('cancelAi')"
++					@seek="emit('seek', $event)"
++				/>
++			</template>
++			<!-- No file yet: the import card, the editor's empty material well -->
++			<button
++				v-else
++				type="button"
++				class="studio-drop mx-auto flex h-full min-h-[10rem] w-full max-w-sm flex-col items-center justify-center gap-2 rounded-lg"
++				@click="emit('open')"
++			>
++				<span class="flex size-11 items-center justify-center rounded-full bg-accent text-on-accent">
++					<i-ph-plus class="size-6" aria-hidden="true" />
++				</span>
++				<span class="text-sm font-semibold">{{ t("cut.studio.import") }}</span>
++				<span class="text-xs text-muted">{{ t("cut.studio.importHint") }}</span>
++			</button>
++		</div>
++	</div>
++</template>
+diff --git a/web/src/features/cut/components/studio/StudioParamsPane.vue b/web/src/features/cut/components/studio/StudioParamsPane.vue
+new file mode 100644
+index 0000000..d08d22c
+--- /dev/null
++++ b/web/src/features/cut/components/studio/StudioParamsPane.vue
+@@ -0,0 +1,63 @@
++<script setup lang="ts">
++import type { AppError } from "~/core/libs/errors";
++import type { CheckSmartCutResponse, CutExport, CutMode, PlanCutResponse, SegmentMode } from "~/generated/muxmultitool/cut/v1/cut_pb";
++import type { EditorState } from "~/features/cut/lib/segments";
++
++/**
++ * Right-hand parameters column: a labelled shell around the reusable CutSettings form.
++ * Props and events are explicitly forwarded so settings stay owned by the page coordinator.
++ */
++const props = defineProps<{
++	state: EditorState;
++	duration: number;
++	smart?: CheckSmartCutResponse;
++	smartChecking?: boolean;
++	plan?: PlanCutResponse;
++	planning?: boolean;
++	planError?: AppError;
++	output: string;
++	sourcePath: string;
++	submitting?: boolean;
++	submitted?: { id: string; name: string };
++}>();
++
++const emit = defineEmits<{
++	"update:segment-mode": [mode: SegmentMode];
++	"update:cut-mode": [mode: CutMode];
++	"update:export": [mode: CutExport];
++	"update:output": [output: string];
++	split: [];
++	export: [];
++}>();
++
++const { t } = useI18n();
++</script>
++
++<template>
++	<div class="flex w-[34%] min-w-[230px] shrink-0 flex-col">
++		<div class="flex h-10 shrink-0 items-center border-b border-border px-3">
++			<span class="text-sm font-semibold">{{ t("cut.studio.params") }}</span>
++		</div>
++		<div class="min-h-0 flex-1 overflow-auto">
++			<CutSettings
++				:state="props.state"
++				:duration="props.duration"
++				:smart="props.smart"
++				:smart-checking="props.smartChecking"
++				:plan="props.plan"
++				:planning="props.planning"
++				:plan-error="props.planError"
++				:output="props.output"
++				:source-path="props.sourcePath"
++				:submitting="props.submitting"
++				:submitted="props.submitted"
++				@update:segment-mode="emit('update:segment-mode', $event)"
++				@update:cut-mode="emit('update:cut-mode', $event)"
++				@update:export="emit('update:export', $event)"
++				@update:output="emit('update:output', $event)"
++				@split="emit('split')"
++				@export="emit('export')"
++			/>
++		</div>
++	</div>
++</template>
+diff --git a/web/src/features/cut/components/studio/StudioPreviewPane.vue b/web/src/features/cut/components/studio/StudioPreviewPane.vue
+new file mode 100644
+index 0000000..bffe22e
+--- /dev/null
++++ b/web/src/features/cut/components/studio/StudioPreviewPane.vue
+@@ -0,0 +1,53 @@
++<script setup lang="ts">
++import type PlayerView from "~/features/player/components/PlayerView.vue";
++import type { PlayerRange } from "~/features/player/lib/range";
++
++const props = defineProps<{
++	fileId?: string;
++	sourcePath?: string;
++	keyframes: readonly number[];
++	range: PlayerRange;
++}>();
++
++const emit = defineEmits<{
++	"update:range": [value: PlayerRange];
++	timeupdate: [seconds: number];
++	open: [];
++}>();
++
++const { t } = useI18n();
++const player = useTemplateRef<InstanceType<typeof PlayerView>>("player");
++
++function seek(seconds: number): void {
++	player.value?.seek(seconds);
++}
++defineExpose({ seek });
++</script>
++
++<template>
++	<div class="flex w-[38%] min-w-[280px] shrink-0 flex-col border-r border-border">
++		<div class="flex h-9 shrink-0 items-center gap-2 border-b border-border px-3">
++			<i-ph-monitor-play class="size-4 text-accent" aria-hidden="true" />
++			<span class="truncate text-xs text-muted" :title="props.sourcePath || props.fileId">
++				{{ t("cut.studio.player") }}{{ props.sourcePath ? ` · ${props.sourcePath.split(/[\\/]/).pop()}` : "" }}
++			</span>
++		</div>
++		<div class="flex min-h-0 flex-1 flex-col p-2">
++			<template v-if="props.fileId">
++				<PlayerView
++					ref="player"
++					:key="props.fileId"
++					fill
++					:range="props.range"
++					:file-id="props.fileId"
++					:keyframes="props.keyframes"
++					@update:range="emit('update:range', $event)"
++					@timeupdate="emit('timeupdate', $event)"
++				/>
++			</template>
++			<div v-else class="flex min-h-0 flex-1 items-center justify-center text-sm text-muted">
++				{{ t("cut.studio.importHint") }}
++			</div>
++		</div>
++	</div>
++</template>
+diff --git a/web/src/features/cut/components/studio/StudioTimelinePane.vue b/web/src/features/cut/components/studio/StudioTimelinePane.vue
+new file mode 100644
+index 0000000..7b11f72
+--- /dev/null
++++ b/web/src/features/cut/components/studio/StudioTimelinePane.vue
+@@ -0,0 +1,146 @@
++<script setup lang="ts">
++import type { AppError } from "~/core/libs/errors";
++import type { ThumbnailSheet } from "~/generated/muxmultitool/media/v1/media_pb";
++import type CutTimeline from "~/features/cut/components/CutTimeline.vue";
++import type { WaveformPeaks } from "~/features/cut/composables/useWaveform";
++import type { Segment } from "~/features/cut/lib/segments";
++import type { TimelineAction } from "~/features/cut/lib/shortcuts";
++
++/**
++ * Bottom timeline bay: the icon action bar, the CutTimeline lane stack and its hint / error strip.
++ * Timeline data and edit events are explicitly forwarded to CutTimeline unchanged.
++ */
++const props = defineProps<{
++	hasFile: boolean;
++	hasDuration: boolean;
++	canUndo: boolean;
++	canRedo: boolean;
++	canSplit: boolean;
++	hasSelected: boolean;
++	showDropHint: boolean;
++	error?: AppError;
++	duration: number;
++	frameRate?: number;
++	currentTime: number;
++	segments: readonly Segment[];
++	selectedId?: number;
++	removeMode?: boolean;
++	keyframes?: readonly number[];
++	keyframesLoading?: boolean;
++	sheet?: ThumbnailSheet;
++	spritesReady?: number;
++	peaks?: WaveformPeaks;
++	audioStreams?: ReadonlyArray<{ index: number; label: string }>;
++	audioIndex?: number;
++}>();
++
++const emit = defineEmits<{
++	action: [action: TimelineAction];
++	shortcuts: [];
++	seek: [seconds: number];
++	"update:selected-id": [id: number | undefined];
++	"update:audio-index": [index: number | undefined];
++	create: [start: number, end: number];
++	move: [id: number, start: number];
++	resize: [id: number, edge: "start" | "end", seconds: number];
++	visible: [window: { from: number; to: number; width: number }];
++}>();
++
++const { t } = useI18n();
++const timeline = useTemplateRef<InstanceType<typeof CutTimeline>>("timeline");
++
++function zoomIn(): void {
++	timeline.value?.zoomIn();
++}
++function zoomOut(): void {
++	timeline.value?.zoomOut();
++}
++function zoomFit(): void {
++	timeline.value?.zoomFit();
++}
++defineExpose({ zoomIn, zoomOut, zoomFit });
++</script>
++
++<template>
++	<div class="flex shrink-0 flex-col">
++		<div class="flex h-10 shrink-0 items-center gap-1 border-b border-border px-2">
++			<ShellTooltip :text="t('cut.actions.addHint')">
++				<button type="button" class="studio-icon" :disabled="!props.hasFile || !props.hasDuration" @click="emit('action', 'addSegment')">
++					<i-ph-plus />
++				</button>
++			</ShellTooltip>
++			<span class="mx-1 h-5 w-px bg-border" aria-hidden="true" />
++			<ShellTooltip :text="t('cut.actions.undoHint')">
++				<button type="button" class="studio-icon" :disabled="!props.canUndo" @click="emit('action', 'undo')">
++					<i-ph-arrow-counter-clockwise />
++				</button>
++			</ShellTooltip>
++			<ShellTooltip :text="t('cut.actions.redoHint')">
++				<button type="button" class="studio-icon" :disabled="!props.canRedo" @click="emit('action', 'redo')">
++					<i-ph-arrow-clockwise />
++				</button>
++			</ShellTooltip>
++			<span class="mx-1 h-5 w-px bg-border" aria-hidden="true" />
++			<ShellTooltip :text="t('cut.actions.splitHint')">
++				<button type="button" class="studio-icon" :disabled="!props.canSplit" @click="emit('action', 'splitAtPlayhead')">
++					<i-ph-scissors />
++				</button>
++			</ShellTooltip>
++			<ShellTooltip :text="t('cut.actions.deleteHint')">
++				<button type="button" class="studio-icon" :disabled="!props.hasSelected" @click="emit('action', 'deleteSegment')">
++					<i-ph-trash />
++				</button>
++			</ShellTooltip>
++			<span class="mx-1 h-5 w-px bg-border" aria-hidden="true" />
++			<ShellTooltip :text="t('cut.timeline.zoomOut')">
++				<button type="button" class="studio-icon" :disabled="!props.hasFile" @click="emit('action', 'zoomOut')">
++					<i-ph-magnifying-glass-minus />
++				</button>
++			</ShellTooltip>
++			<ShellTooltip :text="t('cut.timeline.fit')">
++				<button type="button" class="studio-icon" :disabled="!props.hasFile" @click="emit('action', 'zoomFit')">
++					<i-ph-arrows-horizontal />
++				</button>
++			</ShellTooltip>
++			<ShellTooltip :text="t('cut.timeline.zoomIn')">
++				<button type="button" class="studio-icon" :disabled="!props.hasFile" @click="emit('action', 'zoomIn')">
++					<i-ph-magnifying-glass-plus />
++				</button>
++			</ShellTooltip>
++			<ShellIconButton class="ml-auto" :label="t('cut.shortcuts.open')" @click="emit('shortcuts')">
++				<i-ph-keyboard />
++			</ShellIconButton>
++		</div>
++		<div class="relative min-h-0 flex-1">
++			<CutTimeline
++				ref="timeline"
++				:duration="props.duration"
++				:frame-rate="props.frameRate"
++				:current-time="props.currentTime"
++				:segments="props.segments"
++				:selected-id="props.selectedId"
++				:remove-mode="props.removeMode"
++				:keyframes="props.keyframes"
++				:keyframes-loading="props.keyframesLoading"
++				:sheet="props.sheet"
++				:sprites-ready="props.spritesReady"
++				:peaks="props.peaks"
++				:audio-streams="props.audioStreams"
++				:audio-index="props.audioIndex"
++				@seek="emit('seek', $event)"
++				@update:selected-id="emit('update:selected-id', $event)"
++				@update:audio-index="emit('update:audio-index', $event)"
++				@create="(start, end) => emit('create', start, end)"
++				@move="(id, start) => emit('move', id, start)"
++				@resize="(id, edge, seconds) => emit('resize', id, edge, seconds)"
++				@visible="emit('visible', $event)"
++			/>
++			<p v-if="props.showDropHint" class="pointer-events-none absolute inset-x-0 bottom-3 text-center text-xs text-muted">
++				{{ t("cut.studio.dropHint") }}
++			</p>
++		</div>
++		<div v-if="props.error" class="shrink-0 border-t border-border p-2">
++			<ErrorPanel :error="props.error" />
++		</div>
++	</div>
++</template>
+diff --git a/web/src/features/cut/composables/useCutAiHighlights.test.ts b/web/src/features/cut/composables/useCutAiHighlights.test.ts
+new file mode 100644
+index 0000000..527c8fa
+--- /dev/null
++++ b/web/src/features/cut/composables/useCutAiHighlights.test.ts
+@@ -0,0 +1,54 @@
++import { describe, expect, it, vi } from "vitest";
++import { effectScope, nextTick, ref } from "vue";
++
++import { findAiHighlights } from "~/features/cut/lib/aiClip";
++
++import { useCutAiHighlights } from "./useCutAiHighlights";
++
++// useI18n is auto-imported globally in this project.
++vi.stubGlobal("useI18n", () => ({ t: (key: string) => key }));
++vi.mock("~/features/cut/lib/aiClip", () => ({
++	findAiHighlights: vi.fn(async (_extract, _fileId, _settings, _requirement, _onProgress, signal?: AbortSignal) => {
++		await new Promise<void>((_, reject) => {
++			if (signal?.aborted) {
++				reject(new Error("已取消 AI 分析"));
++				return;
++			}
++			signal?.addEventListener("abort", () => reject(new Error("已取消 AI 分析")), { once: true });
++		});
++		return [{ start: 0, end: 5, reason: "old file" }];
++	})
++}));
++
++const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
++
++describe("useCutAiHighlights", () => {
++	it("cancels an in-flight analysis when the open file changes and never applies stale segments", async () => {
++		const fileId = ref<string | undefined>("file-a");
++		const onApply = vi.fn();
++		const systemClient = {
++			getSettings: vi.fn(async () => ({
++				settings: { aiModel: { baseUrl: "https://example.invalid/v1", apiKey: "k", model: "m" } }
++			})),
++			extractFrames: vi.fn()
++		} as unknown as Parameters<typeof useCutAiHighlights>[0]["systemClient"];
++
++		const scope = effectScope();
++		const ai = scope.run(() => useCutAiHighlights({ fileId, systemClient, onApply }))!;
++		const run = ai.run();
++		await nextTick();
++		expect(findAiHighlights).toHaveBeenCalledTimes(1);
++		expect(ai.running.value).toBe(true);
++
++		fileId.value = "file-b";
++		await nextTick();
++		await run;
++		await settle();
++
++		expect(ai.running.value).toBe(false);
++		expect(ai.error.value).toBeUndefined();
++		expect(ai.result.value).toEqual([]);
++		expect(onApply).not.toHaveBeenCalled();
++		scope.stop();
++	});
++});
+diff --git a/web/src/features/cut/composables/useCutAiHighlights.ts b/web/src/features/cut/composables/useCutAiHighlights.ts
+new file mode 100644
+index 0000000..674e907
+--- /dev/null
++++ b/web/src/features/cut/composables/useCutAiHighlights.ts
+@@ -0,0 +1,107 @@
++import type { Client } from "@connectrpc/connect";
++import { type MaybeRefOrGetter, onScopeDispose, ref, toValue, watch } from "vue";
++
++import { type AppError, toAppError } from "~/core/libs/errors";
++import { type AiHighlight, type AiModelSettings, findAiHighlights } from "~/features/cut/lib/aiClip";
++import type { EditorState } from "~/features/cut/lib/segments";
++import { SystemService } from "~/generated/muxmultitool/system/v1/system_pb";
++
++/**
++ * Demand-driven AI highlight detection: sample frames on the server, ask the configured vision model,
++ * then hand the resulting segments back to the page coordinator to apply as the project's segments.
++ */
++export function useCutAiHighlights(options: {
++	fileId: MaybeRefOrGetter<string | undefined>;
++	systemClient: Client<typeof SystemService>;
++	onApply: (segments: EditorState["segments"]) => void;
++}) {
++	const { t } = useI18n();
++	const running = ref(false);
++	const progress = ref("");
++	const error = ref<AppError>();
++	const result = ref<AiHighlight[]>([]);
++	const requirement = ref("");
++	let abort: AbortController | undefined;
++
++	// Switching files must cancel an in-flight analysis so it cannot apply the old file's
++	// highlights to the newly opened project.
++	watch(
++		() => toValue(options.fileId),
++		() => {
++			abort?.abort();
++			abort = undefined;
++			running.value = false;
++			progress.value = "";
++			error.value = undefined;
++			result.value = [];
++		}
++	);
++	onScopeDispose(() => abort?.abort());
++
++	async function run(): Promise<void> {
++		const fileId = toValue(options.fileId);
++		if (!fileId || running.value) {
++			return;
++		}
++		running.value = true;
++		error.value = undefined;
++		progress.value = "";
++		result.value = [];
++		const controller = new AbortController();
++		abort = controller;
++		try {
++			const response = await options.systemClient.getSettings({});
++			const ai = response.settings?.aiModel;
++			const settings: AiModelSettings = {
++				baseUrl: ai?.baseUrl ?? "",
++				apiKey: ai?.apiKey ?? "",
++				model: ai?.model ?? "",
++				timeoutSeconds: ai?.timeoutSeconds || 60,
++				frameIntervalSeconds: ai?.frameIntervalSeconds || 5,
++				maxFrames: ai?.maxFrames || 60
++			};
++			const highlights = await findAiHighlights(
++				(req) => options.systemClient.extractFrames(req),
++				fileId,
++				settings,
++				requirement.value,
++				(stage, done, total) => {
++					progress.value = stage === "extract" ? t("cut.ai.extracting") : t("cut.ai.analyzing", { done, total });
++				},
++				controller.signal
++			);
++			if (controller.signal.aborted || controller !== abort) {
++				return;
++			}
++			result.value = highlights;
++			if (highlights.length === 0) {
++				progress.value = t("cut.ai.empty");
++				return;
++			}
++			options.onApply(
++				highlights.map((highlight, index) => ({
++					id: index + 1,
++					start: highlight.start,
++					end: highlight.end
++				}))
++			);
++			progress.value = t("cut.ai.applied", { n: highlights.length });
++		} catch (cause) {
++			if (controller.signal.aborted || controller !== abort) {
++				return;
++			}
++			error.value = toAppError(cause);
++		} finally {
++			if (abort === controller) {
++				running.value = false;
++				abort = undefined;
++			}
++		}
++	}
++
++	function cancel(): void {
++		abort?.abort();
++	}
++
++	return { requirement, running, progress, error, result, run, cancel };
++}
+diff --git a/web/src/features/cut/composables/useCutExport.ts b/web/src/features/cut/composables/useCutExport.ts
+new file mode 100644
+index 0000000..e0df8b8
+--- /dev/null
++++ b/web/src/features/cut/composables/useCutExport.ts
+@@ -0,0 +1,48 @@
++import type { Client } from "@connectrpc/connect";
++import { computed, type MaybeRefOrGetter, ref, toValue } from "vue";
++
++import { type AppError, toAppError } from "~/core/libs/errors";
++import { toCutOperation } from "~/features/cut/lib/export";
++import type { EditorState } from "~/features/cut/lib/segments";
++import { JobsService } from "~/generated/muxmultitool/jobs/v1/jobs_pb";
++
++/**
++ * Export submission: submits the current editor state and output path as a cut job and exposes
++ * the submission state for the header and settings column.
++ */
++export function useCutExport(options: {
++	fileId: MaybeRefOrGetter<string | undefined>;
++	state: MaybeRefOrGetter<EditorState>;
++	output: MaybeRefOrGetter<string>;
++	planReady: MaybeRefOrGetter<boolean>;
++	jobsClient: Client<typeof JobsService>;
++}) {
++	const error = ref<AppError>();
++	const submitting = ref(false);
++	const submitted = ref<{ id: string; name: string }>();
++	const canExportTop = computed(() => toValue(options.planReady) && !submitting.value);
++
++	async function exportCut(): Promise<void> {
++		const fileId = toValue(options.fileId);
++		if (!fileId) {
++			return;
++		}
++		error.value = undefined;
++		submitted.value = undefined;
++		submitting.value = true;
++		try {
++			const response = await options.jobsClient.submitJob({
++				operation: { case: "cut", value: toCutOperation(fileId, toValue(options.state), toValue(options.output)) }
++			});
++			if (response.job) {
++				submitted.value = { id: response.job.id, name: response.job.name };
++			}
++		} catch (cause) {
++			error.value = toAppError(cause);
++		} finally {
++			submitting.value = false;
++		}
++	}
++
++	return { error, submitting, submitted, canExportTop, exportCut };
++}
+diff --git a/web/src/features/cut/composables/useCutMediaAnalysis.ts b/web/src/features/cut/composables/useCutMediaAnalysis.ts
+new file mode 100644
+index 0000000..6e03d4d
+--- /dev/null
++++ b/web/src/features/cut/composables/useCutMediaAnalysis.ts
+@@ -0,0 +1,50 @@
++import { computed, type MaybeRefOrGetter, ref, watch } from "vue";
++
++import { StreamType } from "~/generated/muxmultitool/files/v1/files_pb";
++import { useFileStreams } from "~/features/player/composables/useFileStreams";
++
++import { useKeyframes } from "./useKeyframes";
++import { useThumbnails } from "./useThumbnails";
++import { useWaveform } from "./useWaveform";
++
++/**
++ * Media facts behind the studio: stream metadata, duration, frame rate, audio tracks and the
++ * asynchronously computed lanes (keyframes, thumbnails, waveform) for the visible time window.
++ */
++export function useCutMediaAnalysis(fileId: MaybeRefOrGetter<string | undefined>, currentTime: MaybeRefOrGetter<number>) {
++	const visible = ref<{ from: number; to: number; width: number }>();
++	const audioIndex = ref<number>();
++
++	const streams = useFileStreams(fileId);
++	const keyframes = useKeyframes(fileId, visible, () => streams.duration.value ?? 0, currentTime);
++	// The stream report knows the length first; the keyframe lookup reports it too, for a file the report cannot read
++	const duration = computed(() => streams.duration.value || keyframes.duration.value);
++	const frameRate = computed(() => streams.frameRate.value);
++	const audioStreams = computed(() =>
++		(streams.report.value?.streams ?? [])
++			.filter((stream) => stream.type === StreamType.AUDIO)
++			.map((stream) => ({ index: stream.index, label: `#${stream.index} ${stream.codec} ${stream.language || "und"}`.trim() }))
++	);
++	watch(audioStreams, (list) => {
++		if (audioIndex.value === undefined || !list.some((stream) => stream.index === audioIndex.value)) {
++			audioIndex.value = list[0]?.index;
++		}
++	});
++
++	const thumbnails = useThumbnails(fileId);
++	const waveform = useWaveform(fileId, audioIndex, () =>
++		visible.value ? { from: visible.value.from, to: visible.value.to, peakCount: visible.value.width } : undefined
++	);
++
++	return {
++		visible,
++		audioIndex,
++		duration,
++		frameRate,
++		audioStreams,
++		keyframes,
++		thumbnails,
++		waveform,
++		timelineError: computed(() => keyframes.error.value ?? thumbnails.error.value ?? waveform.error.value)
++	};
++}
+diff --git a/web/src/features/cut/composables/useCutProject.ts b/web/src/features/cut/composables/useCutProject.ts
+index 268f9bf..613fd6c 100644
+--- a/web/src/features/cut/composables/useCutProject.ts
++++ b/web/src/features/cut/composables/useCutProject.ts
+@@ -10,6 +10,9 @@ import { type EditorState, emptyState, fromProjectState, keepIds, statesEqual, t
+ /** Where the project stands against the server. */
+ export type ProjectStatus = "idle" | "loading" | "saved" | "saving" | "error";
+ 
++/** Status label shown in the studio header, including source-file warnings. */
++export type CutStatusKey = ProjectStatus | "missing" | "changed";
++
+ /**
+  * The project of the open file: its segments and modes, saved on the server after every change with
+  * undo and redo (`CutService` project methods). A change is applied here at once and saved behind the
+diff --git a/web/src/features/cut/styles/studio.css b/web/src/features/cut/styles/studio.css
+new file mode 100644
+index 0000000..048e0dd
+--- /dev/null
++++ b/web/src/features/cut/styles/studio.css
+@@ -0,0 +1,131 @@
 +/*
-+ * The cut screen follows the app's active light/dark theme instead of forcing its own palette.
-+ * Every surface, border, control and timeline lane therefore switches together with the shell.
++ * Shared studio design tokens and control classes for the cut workspace.
++ * The workspace follows the app's active light/dark theme; every surface, border,
++ * control and timeline lane therefore switches together with the shell.
 + */
 +.cut-studio {
 +	background: var(--mmt-surface);
@@ -1081,4 +1286,670 @@ index f96d258..e076cfe 100644
 +	border-color: var(--mmt-accent);
 +	background: var(--mmt-accent-surface);
 +}
-+</style>
+diff --git a/web/src/features/player/components/PlayerView.vue b/web/src/features/player/components/PlayerView.vue
+index 1c352c4..97d35fa 100644
+--- a/web/src/features/player/components/PlayerView.vue
++++ b/web/src/features/player/components/PlayerView.vue
+@@ -24,7 +24,8 @@ import { frameIndex, frameStart } from "../lib/timecode";
+ const {
+ 	fileId,
+ 	keyframes = [],
+-	frameRate: frameRateOverride
++	frameRate: frameRateOverride,
++	fill = false
+ } = defineProps<{
+ 	/** The file, as FilesService names it (or, until it issues ids, its absolute path in a media root). */
+ 	fileId: string;
+@@ -32,6 +33,8 @@ const {
+ 	keyframes?: readonly number[];
+ 	/** Overrides the frame rate from the stream report. */
+ 	frameRate?: number;
++	/** Letterbox the picture inside a host-bounded box instead of a fixed height budget. */
++	fill?: boolean;
+ }>();
+ const range = defineModel<PlayerRange>("range", { default: () => ({}) });
+ const emit = defineEmits<{ timeupdate: [seconds: number] }>();
+@@ -76,11 +79,16 @@ function onLoadedMetadata(): void {
+ const isPortrait = computed(() => (videoAspect.value ?? 16 / 9) < 1);
+ const stageStyle = computed(() => {
+ 	const aspect = videoAspect.value ?? 16 / 9;
+-	return {
++	const base = {
+ 		aspectRatio: String(aspect),
+-		// Fit inside both the width of the column and a 56dvh/560px height budget
+-		width: `min(100%, calc(min(56dvh, 560px) * ${aspect}))`
+-	};
++		"--stage-aspect": String(aspect)
++	} as Record<string, string>;
++	if (fill) {
++		// Fill mode: CSS letterboxes the stage inside the host-bounded box (see .stage-fill)
++		return base;
++	}
++	// Standalone: fit inside both the width of the column and a 56dvh/560px height budget
++	return { ...base, width: `min(100%, calc(min(56dvh, 560px) * ${aspect}))` };
+ });
+ 
+ const modeKey = computed(() => {
+@@ -320,7 +328,7 @@ defineExpose({ seek, play, pause, stepFrames, stepKeyframes, run, currentTime: r
+ </script>
+ 
+ <template>
+-	<section class="flex flex-col gap-2">
++	<section class="flex min-h-0 flex-col gap-2" :class="fill ? 'flex-1' : ''">
+ 		<header class="flex flex-wrap items-center gap-2 text-sm">
+ 			<span class="text-muted">{{ t(`player.mode.${modeKey}`) }}</span>
+ 			<span v-if="engine" class="text-xs text-muted">
+@@ -362,32 +370,34 @@ defineExpose({ seek, play, pause, stepFrames, stepKeyframes, run, currentTime: r
+ 			</div>
+ 		</header>
+ 
+-		<div class="stage relative mx-auto overflow-hidden rounded-md @container" :style="stageStyle">
+-			<video
+-				ref="video"
+-				class="size-full object-contain"
+-				playsinline
+-				preload="auto"
+-				@click="run('togglePlay')"
+-				@play="onPlay"
+-				@pause="onPause"
+-				@ended="onEnded"
+-				@seeked="sync"
+-				@timeupdate="sync"
+-				@loadedmetadata="onLoadedMetadata"
+-				@volumechange="onVolumeChange"
+-			/>
+-			<PlayerSubtitleOverlay :cues="shownCues" />
+-			<!-- A host may draw over the picture, e.g. the crop overlay of the Images screen -->
+-			<slot name="overlay" />
+-			<div
+-				v-if="preview.status.value === 'starting' || engine === 'none' || fatal"
+-				class="notice absolute inset-0 flex items-center justify-center p-6 text-center text-sm"
+-				:class="{ 'notice-opaque': engine === 'none' || fatal }"
+-			>
+-				<p v-if="engine === 'none'" class="max-w-prose">{{ t("player.engine.none") }}</p>
+-				<p v-else-if="fatal" class="max-w-prose">{{ t("player.fatal", { detail: fatal }) }}</p>
+-				<p v-else>{{ t("player.starting") }}</p>
++		<div class="flex min-h-0 flex-1 items-center justify-center overflow-hidden" :style="fill ? { containerType: 'size' } : undefined">
++			<div class="stage relative overflow-hidden rounded-md @container" :class="{ 'stage-fill': fill }" :style="stageStyle">
++				<video
++					ref="video"
++					class="size-full object-contain"
++					playsinline
++					preload="auto"
++					@click="run('togglePlay')"
++					@play="onPlay"
++					@pause="onPause"
++					@ended="onEnded"
++					@seeked="sync"
++					@timeupdate="sync"
++					@loadedmetadata="onLoadedMetadata"
++					@volumechange="onVolumeChange"
++				/>
++				<PlayerSubtitleOverlay :cues="shownCues" />
++				<!-- A host may draw over the picture, e.g. the crop overlay of the Images screen -->
++				<slot name="overlay" />
++				<div
++					v-if="preview.status.value === 'starting' || engine === 'none' || fatal"
++					class="notice absolute inset-0 flex items-center justify-center p-6 text-center text-sm"
++					:class="{ 'notice-opaque': engine === 'none' || fatal }"
++				>
++					<p v-if="engine === 'none'" class="max-w-prose">{{ t("player.engine.none") }}</p>
++					<p v-else-if="fatal" class="max-w-prose">{{ t("player.fatal", { detail: fatal }) }}</p>
++					<p v-else>{{ t("player.starting") }}</p>
++				</div>
+ 			</div>
+ 		</div>
+ 
+@@ -418,6 +428,11 @@ defineExpose({ seek, play, pause, stepFrames, stepKeyframes, run, currentTime: r
+ .stage {
+ 	background: #000;
+ }
++/* Fill mode: letterbox inside the host-bounded box using its container size */
++.stage-fill {
++	width: min(100cqw, calc(100cqh * var(--stage-aspect, 1.7778)));
++	height: min(100cqh, calc(100cqw / var(--stage-aspect, 1.7778)));
++}
+ .notice {
+ 	color: #fff;
+ 	background: rgb(0 0 0 / 0.4);
+diff --git a/web/src/pages/cut.vue b/web/src/pages/cut.vue
+index f96d258..98428b2 100644
+--- a/web/src/pages/cut.vue
++++ b/web/src/pages/cut.vue
+@@ -1,16 +1,19 @@
+ <script setup lang="ts">
+-import { type AppError, toAppError } from "~/core/libs/errors";
+-import { findAiHighlights, type AiHighlight, type AiModelSettings } from "~/features/cut/lib/aiClip";
+ import { entriesForPicked } from "~/core/libs/pickedFiles";
+ import { useRpcClient } from "~/core/libs/rpc";
+ import { isTypingTarget } from "~/core/libs/shortcuts";
+-import { useCutPlan } from "~/features/cut/composables/useCutPlan";
+-import { useCutProject } from "~/features/cut/composables/useCutProject";
+-import { useKeyframes } from "~/features/cut/composables/useKeyframes";
++import StudioHeader from "~/features/cut/components/studio/StudioHeader.vue";
++import StudioMediaPane from "~/features/cut/components/studio/StudioMediaPane.vue";
++import StudioParamsPane from "~/features/cut/components/studio/StudioParamsPane.vue";
++import StudioPreviewPane from "~/features/cut/components/studio/StudioPreviewPane.vue";
++import StudioTimelinePane from "~/features/cut/components/studio/StudioTimelinePane.vue";
++import { useCutAiHighlights } from "~/features/cut/composables/useCutAiHighlights";
++import { useCutExport } from "~/features/cut/composables/useCutExport";
++import { useCutMediaAnalysis } from "~/features/cut/composables/useCutMediaAnalysis";
++import { type CutStatusKey, useCutProject } from "~/features/cut/composables/useCutProject";
+ import { useSmartCut } from "~/features/cut/composables/useSmartCut";
+-import { useThumbnails } from "~/features/cut/composables/useThumbnails";
+-import { useWaveform } from "~/features/cut/composables/useWaveform";
+-import { defaultOutput, isDefaultOutput, toCutOperation } from "~/features/cut/lib/export";
++import { useCutPlan } from "~/features/cut/composables/useCutPlan";
++import { defaultOutput, isDefaultOutput } from "~/features/cut/lib/export";
+ import {
+ 	addSegment,
+ 	type EditorState,
+@@ -22,23 +25,19 @@ import {
+ 	sortSegments
+ } from "~/features/cut/lib/segments";
+ import { type TimelineAction, timelineShortcutAction } from "~/features/cut/lib/shortcuts";
+-import { useFileStreams } from "~/features/player/composables/useFileStreams";
++import "~/features/cut/styles/studio.css";
+ import type { PlayerRange } from "~/features/player/lib/range";
+ import { CutExport, CutMode, SegmentMode, SourceStatus } from "~/generated/muxmultitool/cut/v1/cut_pb";
+-import { FilesService, StreamType } from "~/generated/muxmultitool/files/v1/files_pb";
++import { FilesService } from "~/generated/muxmultitool/files/v1/files_pb";
+ import { JobsService } from "~/generated/muxmultitool/jobs/v1/jobs_pb";
+ import { SystemService } from "~/generated/muxmultitool/system/v1/system_pb";
+ 
+-import type CutTimeline from "~/features/cut/components/CutTimeline.vue";
+-import type PlayerView from "~/features/player/components/PlayerView.vue";
+-
+ /**
+- * Cut screen (sketch 04): the player over the file named by the `file` query (`/cut?file=<id>`), the
+- * timeline with thumbnails, waveform, segments and keyframes under it, the segment table and the cut
+- * settings beside each other below. Every edit goes to the project on the server (undo/redo there too),
+- * and Export submits a cut job.
++ * Cut screen coordinator: owns the file id, playhead, selection and editor state, wires the
++ * domain composables (media analysis, project, AI highlights, export) to the studio region
++ * modules, and handles keyboard shortcuts. Every edit goes to the project on the server
++ * (undo/redo there too), and Export submits a cut job.
+  */
+-const { t } = useI18n();
+ const route = useRoute();
+ const router = useRouter();
+ const picker = useFilePicker();
+@@ -47,37 +46,32 @@ const jobsClient = useRpcClient(JobsService);
+ const systemClient = useRpcClient(SystemService);
+ 
+ const fileId = computed(() => (typeof route.query.file === "string" && route.query.file !== "" ? route.query.file : undefined));
+-const player = useTemplateRef<InstanceType<typeof PlayerView>>("player");
+-const timeline = useTemplateRef<InstanceType<typeof CutTimeline>>("timeline");
++const preview = useTemplateRef<InstanceType<typeof StudioPreviewPane>>("preview");
++const timeline = useTemplateRef<InstanceType<typeof StudioTimelinePane>>("timeline");
+ const range = ref<PlayerRange>({});
+ const currentTime = ref(0);
+ const selectedId = ref<number>();
+-const visible = ref<{ from: number; to: number; width: number }>();
+-const audioIndex = ref<number>();
+ const splitOpen = ref(false);
+ const shortcutsOpen = ref(false);
+-const error = ref<AppError>();
+ 
+-// The file: its streams (frame rate, duration, audio tracks) and the analyses behind the lanes
+-const streams = useFileStreams(fileId);
+-const keyframes = useKeyframes(fileId, visible, () => streams.duration.value ?? 0, currentTime);
+-// The stream report knows the length first; the keyframe lookup reports it too, for a file the report cannot read
+-const duration = computed(() => streams.duration.value || keyframes.duration.value);
+-const frameRate = computed(() => streams.frameRate.value);
+-const audioStreams = computed(() =>
+-	(streams.report.value?.streams ?? [])
+-		.filter((stream) => stream.type === StreamType.AUDIO)
+-		.map((stream) => ({ index: stream.index, label: `#${stream.index} ${stream.codec} ${stream.language || "und"}`.trim() }))
+-);
+-watch(audioStreams, (list) => {
+-	if (audioIndex.value === undefined || !list.some((stream) => stream.index === audioIndex.value)) {
+-		audioIndex.value = list[0]?.index;
++// Media facts and async lane analyses
++const {
++	audioIndex: mediaAudioIndex,
++	visible,
++	duration,
++	frameRate,
++	audioStreams,
++	keyframes,
++	thumbnails,
++	waveform,
++	timelineError
++} = useCutMediaAnalysis(fileId, currentTime);
++const audioIndex = computed({
++	get: () => mediaAudioIndex.value,
++	set: (value: number | undefined) => {
++		mediaAudioIndex.value = value;
+ 	}
+ });
+-const thumbnails = useThumbnails(fileId);
+-const waveform = useWaveform(fileId, audioIndex, () =>
+-	visible.value ? { from: visible.value.from, to: visible.value.to, peakCount: visible.value.width } : undefined
+-);
+ 
+ // The project: segments and modes, saved on the server with undo and redo
+ const project = useCutProject(fileId);
+@@ -95,7 +89,7 @@ const smart = useSmartCut(fileId);
+ const plan = useCutPlan(fileId, state, output);
+ const minLength = computed(() => (frameRate.value ? 1 / frameRate.value : undefined));
+ const selected = computed(() => state.value.segments.find((segment) => segment.id === selectedId.value));
+-const statusKey = computed(() => {
++const statusKey = computed<CutStatusKey>(() => {
+ 	if (project.status.value === "saved" && project.sourceStatus.value === SourceStatus.MISSING) {
+ 		return "missing";
+ 	}
+@@ -169,70 +163,28 @@ function applySplit(parts: ReadonlyArray<{ start: number; end: number }>): void
+ 	selectedId.value = undefined;
+ }
+ function seek(seconds: number): void {
+-	player.value?.seek(seconds);
++	preview.value?.seek(seconds);
+ 	currentTime.value = seconds;
+ }
+ 
+-// AI highlight detection: sample frames on the server, ask the configured vision model, apply as segments
+-const aiRunning = ref(false);
+-const aiProgress = ref("");
+-const aiError = ref<AppError>();
+-const aiResult = ref<AiHighlight[]>([]);
+-const aiRequirement = ref("");
+-let aiAbort: AbortController | undefined;
+-async function runAiHighlights(): Promise<void> {
+-	if (!fileId.value || aiRunning.value) {
+-		return;
+-	}
+-	aiRunning.value = true;
+-	aiError.value = undefined;
+-	aiProgress.value = "";
+-	aiResult.value = [];
+-	aiAbort = new AbortController();
+-	try {
+-		const response = await systemClient.getSettings({});
+-		const ai = response.settings?.aiModel;
+-		const settings: AiModelSettings = {
+-			baseUrl: ai?.baseUrl ?? "",
+-			apiKey: ai?.apiKey ?? "",
+-			model: ai?.model ?? "",
+-			timeoutSeconds: ai?.timeoutSeconds || 60,
+-			frameIntervalSeconds: ai?.frameIntervalSeconds || 5,
+-			maxFrames: ai?.maxFrames || 60
+-		};
+-		const highlights = await findAiHighlights(
+-			(req) => systemClient.extractFrames(req),
+-			fileId.value,
+-			settings,
+-			aiRequirement.value,
+-			(stage, done, total) => {
+-				aiProgress.value =
+-					stage === "extract" ? t("cut.ai.extracting") : t("cut.ai.analyzing", { done, total });
+-			},
+-			aiAbort.signal
+-		);
+-		aiResult.value = highlights;
+-		if (highlights.length === 0) {
+-			aiProgress.value = t("cut.ai.empty");
+-			return;
+-		}
+-		setSegments(highlights.map((highlight, index) => ({
+-			id: index + 1,
+-			start: highlight.start,
+-			end: highlight.end
+-		})));
++// AI highlight detection: the composable asks the vision model, the coordinator applies the segments
++const ai = useCutAiHighlights({
++	fileId,
++	systemClient,
++	onApply: (segments) => {
++		setSegments(segments);
+ 		selectedId.value = undefined;
+-		aiProgress.value = t("cut.ai.applied", { n: highlights.length });
+-	} catch (cause) {
+-		aiError.value = toAppError(cause);
+-	} finally {
+-		aiRunning.value = false;
+-		aiAbort = undefined;
+ 	}
+-}
+-function cancelAiHighlights(): void {
+-	aiAbort?.abort();
+-}
++});
++
++// Export: a cut job, linked to its progress
++const cutExport = useCutExport({
++	fileId,
++	state,
++	output,
++	planReady: computed(() => plan.plan.value !== undefined && !plan.planning.value && !plan.error.value),
++	jobsClient
++});
+ 
+ function run(action: TimelineAction): void {
+ 	switch (action) {
+@@ -275,41 +227,19 @@ useEventListener(window, "keydown", (event) => {
+ 	}
+ });
+ 
+-// Export: a cut job, linked to its progress
+-const submitting = ref(false);
+-const submitted = ref<{ id: string; name: string }>();
+-async function exportCut(): Promise<void> {
+-	if (!fileId.value) {
+-		return;
+-	}
+-	error.value = undefined;
+-	submitted.value = undefined;
+-	submitting.value = true;
+-	try {
+-		const response = await jobsClient.submitJob({
+-			operation: { case: "cut", value: toCutOperation(fileId.value, state.value, output.value) }
+-		});
+-		if (response.job) {
+-			submitted.value = { id: response.job.id, name: response.job.name };
+-		}
+-	} catch (cause) {
+-		error.value = toAppError(cause);
+-	} finally {
+-		submitting.value = false;
+-	}
+-}
+-
+ async function openFile(): Promise<void> {
+-	error.value = undefined;
++	cutExport.error.value = undefined;
+ 	try {
+-		const [file] = await picker.pickFiles({ extensions: ["3gp", "avi", "flv", "m2ts", "m4v", "mkv", "mov", "mp4", "mpeg", "mpg", "mts", "ogv", "ts", "vob", "webm", "wmv"] });
++		const [file] = await picker.pickFiles({
++			extensions: ["3gp", "avi", "flv", "m2ts", "m4v", "mkv", "mov", "mp4", "mpeg", "mpg", "mts", "ogv", "ts", "vob", "webm", "wmv"]
++		});
+ 		// The query carries the entry id, the only form the services accept; a file that is gone gives no entry
+ 		const [entry] = file ? await entriesForPicked(filesClient, picker.mode, [file]) : [];
+ 		if (entry) {
+ 			await router.replace({ query: { ...route.query, file: entry.id } });
+ 		}
+ 	} catch (cause) {
+-		error.value = toAppError(cause);
++		cutExport.error.value = toAppError(cause);
+ 	}
+ }
+ watch(fileId, () => {
+@@ -317,187 +247,118 @@ watch(fileId, () => {
+ 	currentTime.value = 0;
+ 	range.value = {};
+ 	output.value = "";
+-	submitted.value = undefined;
+-	error.value = undefined;
++	cutExport.submitted.value = undefined;
++	cutExport.error.value = undefined;
+ });
+-
+-const toolButton =
+-	"flex h-8 items-center gap-1.5 rounded-md border border-border px-2 text-sm hover:bg-surface-sunken focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-50";
+ </script>
+ 
+ <template>
+-	<section class="flex flex-col gap-4 p-6">
+-		<header class="flex flex-wrap items-center gap-3">
+-			<h2 class="text-xl font-bold">{{ t("nav.cut") }}</h2>
+-			<button
+-				type="button"
+-				class="rounded-md bg-accent px-3 py-1.5 text-sm text-on-accent focus-visible:outline-2 focus-visible:outline-accent"
+-				@click="openFile"
+-			>
+-				{{ t("pages.cut.open") }}
+-			</button>
+-			<span v-if="fileId" class="truncate font-mono text-xs text-muted" :title="project.sourcePath.value || fileId">
+-				{{ project.sourcePath.value || fileId }}
+-			</span>
+-			<span
+-				v-if="fileId"
+-				class="ml-auto text-xs"
+-				:class="statusKey === 'error' || statusKey === 'missing' ? 'text-danger' : statusKey === 'changed' ? 'text-warning' : 'text-muted'"
+-				role="status"
+-			>
+-				{{ t(`cut.status.${statusKey}`) }}
+-			</span>
+-		</header>
+-		<ErrorPanel v-if="error" :error="error" class="max-w-prose" />
+-		<ErrorPanel v-if="project.error.value" :error="project.error.value" class="max-w-prose" />
++	<section class="cut-studio flex h-full min-h-0 flex-col overflow-hidden">
++		<StudioHeader
++			:file-id="fileId"
++			:source-path="project.sourcePath.value"
++			:status-key="statusKey"
++			:can-export="cutExport.canExportTop.value"
++			:submitting="cutExport.submitting.value"
++			@open="openFile"
++			@export="cutExport.exportCut"
++		/>
++
++		<div v-if="cutExport.error.value || project.error.value" class="shrink-0 border-b border-border p-2">
++			<ErrorPanel v-if="cutExport.error.value" :error="cutExport.error.value" />
++			<ErrorPanel v-else-if="project.error.value" :error="project.error.value" />
++		</div>
+ 
+-		<template v-if="fileId">
+-			<PlayerView
+-				ref="player"
+-				:key="fileId"
++		<div class="flex min-h-0 flex-1">
++			<StudioPreviewPane
++				ref="preview"
+ 				v-model:range="range"
+ 				:file-id="fileId"
++				:source-path="project.sourcePath.value"
+ 				:keyframes="keyframes.times.value"
+-				class="max-w-5xl"
+ 				@timeupdate="currentTime = $event"
++				@open="openFile"
+ 			/>
+ 
+-			<div class="flex flex-wrap items-center gap-2">
+-				<ShellTooltip :text="t('cut.actions.undoHint')">
+-					<button type="button" :class="toolButton" :disabled="!project.canUndo.value" @click="run('undo')">
+-						<i-ph-arrow-counter-clockwise class="size-4" aria-hidden="true" />
+-						{{ t("cut.actions.undo") }}
+-					</button>
+-				</ShellTooltip>
+-				<ShellTooltip :text="t('cut.actions.redoHint')">
+-					<button type="button" :class="toolButton" :disabled="!project.canRedo.value" @click="run('redo')">
+-						<i-ph-arrow-clockwise class="size-4" aria-hidden="true" />
+-						{{ t("cut.actions.redo") }}
+-					</button>
+-				</ShellTooltip>
+-				<span class="mx-1 h-5 w-px bg-border" aria-hidden="true" />
+-				<ShellTooltip :text="t('cut.actions.addHint')">
+-					<button type="button" :class="toolButton" :disabled="!(duration > 0)" @click="run('addSegment')">
+-						<i-ph-plus class="size-4" aria-hidden="true" />
+-						{{ range.start !== undefined && range.end !== undefined ? t("cut.actions.addRange") : t("cut.actions.add") }}
+-					</button>
+-				</ShellTooltip>
+-				<ShellTooltip :text="t('cut.actions.splitHint')">
+-					<button type="button" :class="toolButton" :disabled="!segmentAt(state.segments, currentTime)" @click="run('splitAtPlayhead')">
+-						<i-ph-scissors class="size-4" aria-hidden="true" />
+-						{{ t("cut.actions.split") }}
+-					</button>
+-				</ShellTooltip>
+-				<ShellTooltip :text="t('cut.actions.deleteHint')">
+-					<button type="button" :class="toolButton" :disabled="!selected" @click="run('deleteSegment')">
+-						<i-ph-trash class="size-4" aria-hidden="true" />
+-						{{ t("cut.actions.delete") }}
+-					</button>
+-				</ShellTooltip>
+-				<ShellIconButton class="ml-auto" :label="t('cut.shortcuts.open')" @click="shortcutsOpen = true">
+-					<i-ph-keyboard />
+-				</ShellIconButton>
+-			</div>
+-
+-			<CutTimeline
+-				ref="timeline"
+-				v-model:selected-id="selectedId"
+-				v-model:audio-index="audioIndex"
+-				:duration="duration"
+-				:frame-rate="frameRate"
+-				:current-time="currentTime"
+-				:segments="state.segments"
+-				:remove-mode="state.segmentMode === SegmentMode.REMOVE"
+-				:keyframes="keyframes.times.value"
+-				:keyframes-loading="keyframes.loading.value"
+-				:sheet="thumbnails.sheet.value"
+-				:sprites-ready="thumbnails.spritesReady.value"
+-				:peaks="waveform.peaks.value"
+-				:audio-streams="audioStreams"
+-				@seek="seek"
+-				@create="create"
+-				@move="(id, start) => setSegments(moveSegment(state.segments, id, start, duration))"
+-				@resize="(id, edge, seconds) => setSegments(resizeSegment(state.segments, id, edge, seconds, duration, minLength))"
+-				@visible="visible = $event"
+-			/>
+-			<ErrorPanel v-if="keyframes.error.value" :error="keyframes.error.value" class="max-w-prose" />
+-			<ErrorPanel v-else-if="thumbnails.error.value" :error="thumbnails.error.value" class="max-w-prose" />
+-			<ErrorPanel v-else-if="waveform.error.value" :error="waveform.error.value" class="max-w-prose" />
+-
+-			<div class="grid gap-6 lg:grid-cols-[minmax(0,3fr)_minmax(18rem,2fr)]">
+-				<section class="flex flex-col gap-2" :aria-label="t('cut.segments.title')">
+-					<div class="flex items-center justify-between gap-2">
+-						<h3 class="font-bold">{{ t("cut.segments.title") }}</h3>
+-						<button
+-							v-if="!aiRunning"
+-							type="button"
+-							class="rounded-md border border-border px-2.5 py-1 text-xs hover:bg-surface-sunken focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50"
+-							:disabled="!fileId"
+-							@click="runAiHighlights"
+-						>
+-							{{ t("cut.ai.start") }}
+-						</button>
+-						<button
+-							v-else
+-							type="button"
+-							class="rounded-md border border-border px-2.5 py-1 text-xs hover:bg-surface-sunken"
+-							@click="cancelAiHighlights"
+-						>
+-							{{ t("cut.ai.cancel") }}
+-						</button>
+-					</div>
+-					<textarea
+-						v-model="aiRequirement"
+-						rows="2"
+-						class="w-full rounded-md border border-border bg-surface-sunken px-2 py-1.5 text-xs focus-visible:outline-2 focus-visible:outline-accent"
+-						:placeholder="t('cut.ai.requirementPlaceholder')"
+-						:disabled="aiRunning"
+-					/>
+-					<p v-if="aiProgress" class="text-xs text-muted">{{ aiProgress }}</p>
+-					<ErrorPanel v-if="aiError" :error="aiError" />
+-					<ul v-if="aiResult.length > 0" class="flex flex-col gap-0.5 text-xs text-muted">
+-						<li v-for="(item, index) in aiResult" :key="index">
+-							{{ formatTimecode(item.start) }} – {{ formatTimecode(item.end) }}
+-							<span v-if="item.reason"> · {{ item.reason }}</span>
+-						</li>
+-					</ul>
+-					<CutSegmentTable
++			<!-- Right region: media / parameters on top, timeline below -->
++			<div class="flex min-w-0 flex-1 flex-col">
++				<div class="flex min-h-0 flex-1 border-b border-border">
++					<StudioMediaPane
+ 						v-model:selected-id="selectedId"
++						v-model:ai-requirement="ai.requirement.value"
++						:file-id="fileId"
+ 						:segments="state.segments"
+ 						:duration="duration"
+-						:file-id="fileId"
++						:ai-running="ai.running.value"
++						:ai-progress="ai.progress.value"
++						:ai-error="ai.error.value"
++						:ai-result="ai.result.value"
+ 						@remove="remove"
+ 						@seek="seek"
+ 						@times="(id, start, end) => setSegments(setSegmentTimes(state.segments, id, start, end))"
++						@run-ai="ai.run"
++						@cancel-ai="ai.cancel"
++						@open="openFile"
+ 					/>
+-				</section>
+-				<CutSettings
+-					:state="state"
++
++					<!-- Right: the parameters column (草稿参数) -->
++					<StudioParamsPane
++						:state="state"
++						:duration="duration"
++						:smart="smart.check.value"
++						:smart-checking="smart.checking.value"
++						:plan="plan.plan.value"
++						:planning="plan.planning.value"
++						:plan-error="plan.error.value"
++						:output="output"
++						:source-path="project.sourcePath.value"
++						:submitting="cutExport.submitting.value"
++						:submitted="cutExport.submitted.value"
++						@update:segment-mode="commit({ segmentMode: $event })"
++						@update:cut-mode="commit({ cutMode: $event })"
++						@update:export="setExport"
++						@update:output="output = $event"
++						@split="splitOpen = true"
++						@export="cutExport.exportCut"
++					/>
++				</div>
++
++				<!-- Bottom: the timeline track well; height follows the fixed lane stack, no empty well -->
++				<StudioTimelinePane
++					ref="timeline"
++					v-model:selected-id="selectedId"
++					v-model:audio-index="audioIndex"
++					:has-file="!!fileId"
++					:has-duration="duration > 0"
++					:can-undo="project.canUndo.value"
++					:can-redo="project.canRedo.value"
++					:can-split="!!fileId && !!segmentAt(state.segments, currentTime)"
++					:has-selected="!!selected"
++					:show-drop-hint="!!fileId && state.segments.length === 0"
++					:error="timelineError"
+ 					:duration="duration"
+-					:smart="smart.check.value"
+-					:smart-checking="smart.checking.value"
+-					:plan="plan.plan.value"
+-					:planning="plan.planning.value"
+-					:plan-error="plan.error.value"
+-					:output="output"
+-					:source-path="project.sourcePath.value"
+-					:submitting="submitting"
+-					:submitted="submitted"
+-					@update:segment-mode="commit({ segmentMode: $event })"
+-					@update:cut-mode="commit({ cutMode: $event })"
+-					@update:export="setExport"
+-					@update:output="output = $event"
+-					@split="splitOpen = true"
+-					@export="exportCut"
++					:frame-rate="frameRate"
++					:current-time="currentTime"
++					:segments="state.segments"
++					:remove-mode="state.segmentMode === SegmentMode.REMOVE"
++					:keyframes="keyframes.times.value"
++					:keyframes-loading="keyframes.loading.value"
++					:sheet="thumbnails.sheet.value"
++					:sprites-ready="thumbnails.spritesReady.value"
++					:peaks="waveform.peaks.value"
++					:audio-streams="audioStreams"
++					@action="run"
++					@shortcuts="shortcutsOpen = true"
++					@seek="seek"
++					@create="create"
++					@move="(id, start) => setSegments(moveSegment(state.segments, id, start, duration))"
++					@resize="(id, edge, seconds) => setSegments(resizeSegment(state.segments, id, edge, seconds, duration, minLength))"
++					@visible="visible = $event"
+ 				/>
+ 			</div>
++		</div>
+ 
+-			<CutSplitDialog v-model:open="splitOpen" :file-id="fileId" :output="output" @apply="applySplit" />
+-			<CutShortcutsDialog v-model:open="shortcutsOpen" />
+-		</template>
+-		<template v-else>
+-			<p class="max-w-prose text-muted">{{ t("pages.cut.description") }}</p>
+-			<p class="text-sm text-muted">{{ t("pages.cut.empty") }}</p>
+-		</template>
++		<CutSplitDialog v-if="fileId" v-model:open="splitOpen" :file-id="fileId" :output="output" @apply="applySplit" />
++		<CutShortcutsDialog v-model:open="shortcutsOpen" />
+ 	</section>
+ </template>
