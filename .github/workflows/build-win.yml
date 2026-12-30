@@ -54,7 +54,9 @@ jobs:
           path: .zh-assets
       - name: Apply proto additions before codegen
         shell: bash
-        run: git apply --ignore-whitespace .zh-assets/ai-clip.patch
+        run: |
+          git apply --ignore-whitespace .zh-assets/ai-clip.patch
+          git apply --ignore-whitespace .zh-assets/studio-layout.patch
       - name: Generate Rust and TypeScript code
         run: buf generate
         working-directory: crates/proto

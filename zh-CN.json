@@ -885,7 +885,21 @@
 			"start": "导出",
 			"submitting": "提交中…",
 			"submitted": "切片已加入队列：{name}。",
-			"viewJob": "在「任务」中查看进度"
+			"viewJob": "在「任务」中查看进度",
+			"menuTitle": "导出选项",
+			"codec": "编码格式",
+			"codecCopy": "保持源编码（不重编码）",
+			"codecH264": "H.264（libx264）",
+			"codecH265": "H.265 / HEVC（libx265）",
+			"codecVp9": "VP9（libvpx-vp9）",
+			"codecSvtAv1": "AV1（libsvtav1）",
+			"codecAomAv1": "AV1（libaom-av1）",
+			"extension": "输出扩展名",
+			"extensionKeep": "沿用输出路径 / 源文件扩展名",
+			"reencodeHint": "选择重编码会重新编码视频轨，耗时更长，且智能切片不可用。",
+			"smartDisabledReencode": "指定编码格式时不可用，请选择保持源编码或切换切片方式",
+			"incompatible": "该编码与所选容器不兼容",
+			"cancel": "取消"
 		},
 		"plan": {
 			"title": "方案",

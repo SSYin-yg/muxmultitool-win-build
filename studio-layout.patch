@@ -1,8 +1,430 @@
+diff --git a/crates/core/src/cut/command.rs b/crates/core/src/cut/command.rs
+index ff0bd7c..b3698d2 100644
+--- a/crates/core/src/cut/command.rs
++++ b/crates/core/src/cut/command.rs
+@@ -22,11 +22,15 @@ pub fn separate(plan: &Plan, input: &Path) -> FfmpegCommand {
+ 	cmd = cmd.flag("-copyts");
+ 	for (i, segment) in plan.segments.iter().enumerate() {
+ 		let trim = trim_point(plan, segment);
+-		cmd = cmd
++		let mut output = cmd
+ 			.option("-map", i.to_string())
+ 			.option("-ss", secs(trim))
+ 			.option("-t", secs(plan.start_time + segment.segment.end - trim))
+-			.option("-c", "copy")
++			.option("-c", "copy");
++		if let Some(encoder) = &plan.video_codec {
++			output = output.option("-c:v", encoder);
++		}
++		cmd = output
+ 			.option("-avoid_negative_ts", "make_zero")
+ 			.output(&segment.output);
+ 	}
+@@ -53,15 +57,17 @@ fn trim_point(plan: &Plan, segment: &PlannedSegment) -> f64 {
+ #[must_use]
+ pub fn merged(plan: &Plan, input: &Path) -> FfmpegCommand {
+ 	let output = plan.segments.first().map_or_default(|s| s.output.clone());
+-	FfmpegCommand::new()
++	let mut cmd = FfmpegCommand::new()
+ 		.option("-f", "concat")
+ 		.option("-safe", "0")
+ 		.option("-protocol_whitelist", "data,file")
+ 		.input(format!("data:text/plain,{}", concat_list(plan, input)))
+ 		.option("-map", "0")
+-		.option("-c", "copy")
+-		.option("-avoid_negative_ts", "make_zero")
+-		.output(output)
++		.option("-c", "copy");
++	if let Some(encoder) = &plan.video_codec {
++		cmd = cmd.option("-c:v", encoder);
++	}
++	cmd.option("-avoid_negative_ts", "make_zero").output(output)
+ }
+ 
+ /// The concat demuxer's list for a merged export: one entry per range
+@@ -151,6 +157,7 @@ mod tests {
+ 			export: Export::SeparateFiles,
+ 			start_time: 0.0,
+ 			reorder_delay: 0.08,
++			video_codec: None,
+ 		};
+ 		insta::assert_snapshot!(separate(&plan, &input()));
+ 	}
+@@ -166,6 +173,7 @@ mod tests {
+ 			export: Export::SeparateFiles,
+ 			start_time: 0.0,
+ 			reorder_delay: 0.08,
++			video_codec: None,
+ 		};
+ 		insta::assert_snapshot!(separate(&plan, &input()));
+ 	}
+@@ -185,6 +193,7 @@ mod tests {
+ 			export: Export::SeparateFiles,
+ 			start_time: 1.4,
+ 			reorder_delay: 0.08,
++			video_codec: None,
+ 		};
+ 		insta::assert_snapshot!(separate(&plan, Path::new("/media/in/movie.ts")));
+ 	}
+@@ -212,11 +221,40 @@ mod tests {
+ 			export: Export::Merged,
+ 			start_time: 0.0,
+ 			reorder_delay: 0.08,
++			video_codec: None,
+ 		};
+ 		insta::assert_snapshot!(concat_list(&plan, Path::new("/media/in/it's a movie.mkv")));
+ 		insta::assert_snapshot!(merged(&plan, Path::new("/media/in/it's a movie.mkv")));
+ 	}
+ 
++	#[test]
++	fn video_codec_override_reencodes_only_the_video_stream() {
++		let separate_plan = Plan {
++			segments: vec![segment(1, 3.0, 5.5, None, "/media/out/a.webm")],
++			cut_mode: CutMode::Normal,
++			export: Export::SeparateFiles,
++			start_time: 0.0,
++			reorder_delay: 0.08,
++			video_codec: Some("libvpx-vp9".into()),
++		};
++		let line = separate(&separate_plan, &input()).to_string();
++		assert!(line.contains("-c copy"), "{line}");
++		assert!(line.contains("-c:v libvpx-vp9"), "{line}");
++		assert!(line.contains("/media/out/a.webm"), "{line}");
++
++		let merged_plan = Plan {
++			segments: vec![segment(1, 3.0, 5.5, None, "/media/out/a.mp4")],
++			cut_mode: CutMode::Normal,
++			export: Export::Merged,
++			start_time: 0.0,
++			reorder_delay: 0.08,
++			video_codec: Some("libx264".into()),
++		};
++		let line = merged(&merged_plan, &input()).to_string();
++		assert!(line.contains("-c copy"), "{line}");
++		assert!(line.contains("-c:v libx264"), "{line}");
++	}
++
+ 	#[test]
+ 	fn seconds_are_compact() {
+ 		assert_eq!(secs(3.05), "3.05");
+diff --git a/crates/core/src/cut/mod.rs b/crates/core/src/cut/mod.rs
+index a76e212..ff21a73 100644
+--- a/crates/core/src/cut/mod.rs
++++ b/crates/core/src/cut/mod.rs
+@@ -207,6 +207,12 @@ pub struct Request {
+ 	/// placeholder gets `-{n}` before its extension. An output without an
+ 	/// extension takes the input's.
+ 	pub output: PathBuf,
++	/// The ffmpeg encoder for video, e.g. `libx264`. `None` copies every
++	/// stream without re-encoding.
++	pub video_codec: Option<String>,
++	/// The container extension for the outputs, without a dot, e.g. `mp4`.
++	/// `None` keeps the template's or the input's extension.
++	pub output_extension: Option<String>,
+ }
+ 
+ /// One kept range as it will be cut.
+@@ -247,6 +253,8 @@ pub struct Plan {
+ 	pub start_time: f64,
+ 	/// See [`Source::reorder_delay`].
+ 	pub reorder_delay: f64,
++	/// The video encoder the job writes with, when re-encoding was asked for.
++	pub video_codec: Option<String>,
+ }
+ 
+ /// Why a request cannot be planned.
+@@ -435,6 +443,7 @@ pub fn plan(request: &Request, source: &Source, keyframes: &[Keyframe]) -> Resul
+ 			count,
+ 			&segment,
+ 			source.extension.as_deref(),
++			request.output_extension.as_deref(),
+ 		);
+ 		segments.push(PlannedSegment {
+ 			number,
+@@ -461,6 +470,7 @@ pub fn plan(request: &Request, source: &Source, keyframes: &[Keyframe]) -> Resul
+ 		export: request.export,
+ 		start_time: source.start_time,
+ 		reorder_delay: source.reorder_delay,
++		video_codec: request.video_codec.clone(),
+ 	})
+ }
+ 
+@@ -529,9 +539,24 @@ fn output_path(
+ 	count: usize,
+ 	segment: &Segment,
+ 	input_extension: Option<&str>,
++	output_extension: Option<&str>,
+ ) -> PathBuf {
++	let mut template = template.to_path_buf();
++	if let Some(ext) = output_extension
++		&& !ext.is_empty()
++		&& let Some(name) = template.file_name()
++	{
++		let name = name.to_string_lossy();
++		// A template may contain `{start}`/`{end}` timecodes with dots; never
++		// mistake the digits inside a placeholder for an extension.
++		let stem = match name.rsplit_once('.') {
++			Some((stem, ext)) if !stem.is_empty() && !ext.contains('{') && !ext.contains('}') => stem,
++			_ => name.as_ref(),
++		};
++		template.set_file_name(format!("{stem}.{ext}"));
++	}
+ 	let has_extension = template.extension().is_some();
+-	let mut path = template.to_path_buf();
++	let mut path = template;
+ 	if export == Export::SeparateFiles {
+ 		let name = template
+ 			.file_name()
+@@ -604,6 +629,8 @@ mod tests {
+ 			cut_mode,
+ 			export,
+ 			output: PathBuf::from("/media/out/cut.mkv"),
++			video_codec: None,
++			output_extension: None,
+ 		}
+ 	}
+ 
+@@ -893,7 +920,7 @@ mod tests {
+ 	fn output_names_follow_the_template() {
+ 		let seg = Segment::new(754.567, 800.0);
+ 		let name = |template: &str, export| {
+-			output_path(Path::new(template), export, 3, 12, &seg, Some("mkv"))
++			output_path(Path::new(template), export, 3, 12, &seg, Some("mkv"), None)
+ 		};
+ 		assert_eq!(
+ 			name("/out/x.mp4", Export::SeparateFiles),
+@@ -921,11 +948,37 @@ mod tests {
+ 			PathBuf::from("/out/.hidden-03.mkv")
+ 		);
+ 		assert_eq!(
+-			output_path(Path::new("/out/x"), Export::Merged, 1, 1, &seg, None),
++			output_path(Path::new("/out/x"), Export::Merged, 1, 1, &seg, None, None),
+ 			PathBuf::from("/out/x")
+ 		);
+ 	}
+ 
++	#[test]
++	fn output_extension_overrides_the_template_without_touching_timecodes() {
++		let seg = Segment::new(754.567, 800.0);
++		let name = |template: &str, export| {
++			output_path(
++				Path::new(template),
++				export,
++				3,
++				12,
++				&seg,
++				Some("mkv"),
++				Some("webm"),
++			)
++		};
++		assert_eq!(
++			name("/out/x.mp4", Export::SeparateFiles),
++			PathBuf::from("/out/x-03.webm")
++		);
++		assert_eq!(
++			name("/out/x {start}-{end}", Export::SeparateFiles),
++			PathBuf::from("/out/x 00.12.34.567-00.13.20.000.webm")
++		);
++		assert_eq!(name("/out/x.mp4", Export::Merged), PathBuf::from("/out/x.webm"));
++		assert_eq!(name("/out/x", Export::Merged), PathBuf::from("/out/x.webm"));
++	}
++
+ 	#[test]
+ 	fn time_templates_name_each_range() {
+ 		let req = Request {
+diff --git a/crates/core/src/cut/smart.rs b/crates/core/src/cut/smart.rs
+index d9f2d59..f6975f3 100644
+--- a/crates/core/src/cut/smart.rs
++++ b/crates/core/src/cut/smart.rs
+@@ -903,6 +903,8 @@ mod tests {
+ 			cut_mode: CutMode::Smart,
+ 			export,
+ 			output: PathBuf::from("/media/out/cut.mp4"),
++			video_codec: None,
++			output_extension: None,
+ 		};
+ 		crate::cut::plan(&request, &source(), &[]).unwrap()
+ 	}
+diff --git a/crates/proto/proto/muxmultitool/cut/v1/cut.proto b/crates/proto/proto/muxmultitool/cut/v1/cut.proto
+index e6b3c09..1f46873 100644
+--- a/crates/proto/proto/muxmultitool/cut/v1/cut.proto
++++ b/crates/proto/proto/muxmultitool/cut/v1/cut.proto
+@@ -233,6 +233,16 @@ message CutOperation {
+   // without an extension takes the input's, so the container stays the
+   // same. Outputs must be inside a media root and must not exist yet.
+   string output = 6;
++  // video_codec is the ffmpeg encoder for the video stream, e.g. "libx264",
++  // "libx265", "libvpx-vp9", "libsvtav1" or "libaom-av1". Empty or "copy"
++  // keeps the source's codec and copies every stream (the original lossless
++  // behaviour). Choosing an encoder re-encodes video only; other streams
++  // stay copied. Not supported with CUT_MODE_SMART.
++  string video_codec = 7;
++  // output_extension is the container extension for the output files,
++  // without a dot, e.g. "mp4", "mkv", "webm". Empty keeps the extension
++  // of `output` or, when it has none, the source's extension.
++  string output_extension = 8;
+ }
+ 
+ message PlanCutRequest {
+diff --git a/crates/server/src/cut.rs b/crates/server/src/cut.rs
+index 4c44b78..f146392 100644
+--- a/crates/server/src/cut.rs
++++ b/crates/server/src/cut.rs
+@@ -315,6 +315,7 @@ impl Jobs {
+ 	async fn cut_plan(&self, operation: &CutOperation) -> Result<Planned, ConnectError> {
+ 		let input = self.cut_input(&operation.input)?;
+ 		let (probe, source) = self.cut_source(&input).await?;
++		validate_export_format(self, &probe, operation).await?;
+ 		let request = cut_request(operation)?;
+ 		let windows = cut::keyframe_windows(&request, &source, KEYFRAME_WINDOW);
+ 		let stream = source.video_stream.unwrap_or_default();
+@@ -544,9 +545,114 @@ fn cut_request(operation: &CutOperation) -> Result<Request, ConnectError> {
+ 		cut_mode,
+ 		export,
+ 		output: PathBuf::from(&operation.output),
++		video_codec: optional_field(&operation.video_codec),
++		output_extension: optional_field(&operation.output_extension)
++			.map(|ext| ext.trim_start_matches('.').to_ascii_lowercase()),
+ 	})
+ }
+ 
++/// Container extensions offered by the export menu.
++const OUTPUT_EXTENSIONS: &[&str] = &["mp4", "mkv", "mov", "webm", "flv", "ts", "avi"];
++
++/// Video encoders offered by the export menu, and the containers each can write.
++const CODEC_EXTENSIONS: &[(&str, &[&str])] = &[
++	("libx264", &["mp4", "mkv", "mov", "flv", "ts", "avi"]),
++	("libx265", &["mp4", "mkv", "mov", "ts"]),
++	("libvpx-vp9", &["webm", "mkv"]),
++	("libsvtav1", &["mp4", "mkv", "webm"]),
++	("libaom-av1", &["mp4", "mkv", "webm"]),
++];
++
++/// Source video codecs and the containers they can be copied into.
++const SOURCE_CODEC_EXTENSIONS: &[(&str, &[&str])] = &[
++	("h264", &["mp4", "mkv", "mov", "flv", "ts", "avi"]),
++	("hevc", &["mp4", "mkv", "mov", "ts"]),
++	("vp9", &["webm", "mkv"]),
++	("av1", &["mp4", "mkv", "webm"]),
++];
++
++/// `""` and `"copy"` mean "keep the source codec / extension".
++fn optional_field(value: &str) -> Option<String> {
++	let text = value.trim();
++	if text.is_empty() || text.eq_ignore_ascii_case("copy") {
++		None
++	} else {
++		Some(text.to_ascii_lowercase())
++	}
++}
++
++/// Checks the chosen video codec and output extension before planning or
++/// queueing a job, so PlanCut and SubmitJob answer with the same clear error.
++async fn validate_export_format(
++	jobs: &Jobs,
++	probe: &ProbeResult,
++	operation: &CutOperation,
++) -> Result<(), ConnectError> {
++	let codec = optional_field(&operation.video_codec);
++	let extension = optional_field(&operation.output_extension)
++		.map(|ext| ext.trim_start_matches('.').to_ascii_lowercase());
++	if let Some(ext) = &extension
++		&& !OUTPUT_EXTENSIONS.contains(&ext.as_str())
++	{
++		return Err(ConnectError::invalid_argument(format!(
++			"unsupported output extension \".{ext}\"; choose {}",
++			OUTPUT_EXTENSIONS.join(", ")
++		)));
++	}
++	if let Some(codec) = &codec {
++		let Some((_, allowed)) = CODEC_EXTENSIONS.iter().find(|(name, _)| *name == codec) else {
++			return Err(ConnectError::invalid_argument(format!(
++				"unsupported video codec \"{codec}\"; choose copy, {}",
++				CODEC_EXTENSIONS
++					.iter()
++					.map(|(name, _)| *name)
++					.collect::<Vec<_>>()
++					.join(", ")
++			)));
++		};
++		let capabilities = jobs
++			.state
++			.capabilities
++			.get(&jobs.state.runner)
++			.await
++			.map_err(|error| {
++				ConnectError::failed_precondition(format!("ffmpeg is not available: {error}"))
++			})?;
++		if !capabilities.has_encoder(codec) {
++			return Err(ConnectError::failed_precondition(format!(
++				"this ffmpeg build has no encoder \"{codec}\"; pick another encoding format"
++			)));
++		}
++		if operation.cut_mode.as_known() == Some(proto::CutMode::Smart) {
++			return Err(ConnectError::failed_precondition(
++				"smart cut cannot re-encode to a chosen video codec; choose keyframe or normal cut, or keep the source codec",
++			));
++		}
++		if let Some(ext) = &extension
++			&& !allowed.contains(&ext.as_str())
++		{
++			return Err(ConnectError::invalid_argument(format!(
++				"{codec} cannot be written into \".{ext}\"; choose {}",
++				allowed.join(", ")
++			)));
++		}
++	} else if let Some(ext) = &extension {
++		if let Some(allowed) = probe
++			.streams_of(CodecType::Video)
++			.find_map(|s| s.codec_name.as_deref())
++			.and_then(|name| SOURCE_CODEC_EXTENSIONS.iter().find(|(codec, _)| *codec == name))
++			.map(|(_, allowed)| allowed)
++			&& !allowed.contains(&ext.as_str())
++		{
++			return Err(ConnectError::invalid_argument(format!(
++				"the source video codec cannot be copied into \".{ext}\"; choose {} or re-encode",
++				allowed.join(", ")
++			)));
++		}
++	}
++	Ok(())
++}
++
+ /// A finite, non-negative time field.
+ pub(crate) fn finite(value: f64, field: &str) -> Result<f64, ConnectError> {
+ 	if value.is_finite() && value >= 0.0 {
 diff --git a/web/locales/en.json b/web/locales/en.json
-index 725da8f..f553286 100644
+index 725da8f..614fb08 100644
 --- a/web/locales/en.json
 +++ b/web/locales/en.json
-@@ -940,6 +940,15 @@
+@@ -881,10 +881,25 @@
+ 			"output": "Output",
+ 			"outputHintSeparate": "A template inside a media root: {'{n}'} is the part number, {'{start}'} and {'{end}'} its times; a name without a placeholder gets {'-{n}'}. The files must not exist yet.",
+ 			"outputHintMerged": "A file inside a media root; without an extension it takes the input's. It must not exist yet.",
++			"chooseFolder": "Choose folder",
+ 			"start": "Export",
+ 			"submitting": "Submitting…",
+ 			"submitted": "Cut queued: {name}.",
+-			"viewJob": "View progress in Jobs"
++			"viewJob": "View progress in Jobs",
++			"menuTitle": "Export options",
++			"codec": "Encoding format",
++			"codecCopy": "Keep source codec (copy)",
++			"codecH264": "H.264 (libx264)",
++			"codecH265": "H.265 / HEVC (libx265)",
++			"codecVp9": "VP9 (libvpx-vp9)",
++			"codecSvtAv1": "AV1 (libsvtav1)",
++			"codecAomAv1": "AV1 (libaom-av1)",
++			"extension": "Output extension",
++			"extensionKeep": "Keep output / source extension",
++			"reencodeHint": "Re-encoding the video track takes longer and disables smart cut.",
++			"smartDisabledReencode": "Not available when re-encoding to a chosen format; keep the source codec or pick another cut mode.",
++			"incompatible": "This codec cannot be written into the selected container",
++			"cancel": "Cancel"
+ 		},
+ 		"plan": {
+ 			"title": "Plan",
+@@ -940,6 +955,15 @@
  				"end": "Move its end by a frame",
  				"select": "Previous / next segment"
  			}
@@ -19,7 +441,7 @@ index 725da8f..f553286 100644
  	},
  	"batch": {
 diff --git a/web/src/components.d.ts b/web/src/components.d.ts
-index 792a3c4..357f77b 100644
+index 792a3c4..b455598 100644
 --- a/web/src/components.d.ts
 +++ b/web/src/components.d.ts
 @@ -43,6 +43,7 @@ declare module 'vue' {
@@ -62,11 +484,12 @@ index 792a3c4..357f77b 100644
      SettingsHelp: typeof import('./core/components/SettingsHelp.vue')['default']
      SettingsSbom: typeof import('./core/components/SettingsSbom.vue')['default']
      ShellIconButton: typeof import('./core/components/ShellIconButton.vue')['default']
-@@ -154,6 +159,12 @@ declare module 'vue' {
+@@ -154,6 +159,13 @@ declare module 'vue' {
      StreamsRules: typeof import('./features/streams/components/StreamsRules.vue')['default']
      StreamsShortcutsDialog: typeof import('./features/streams/components/StreamsShortcutsDialog.vue')['default']
      StreamsTable: typeof import('./features/streams/components/StreamsTable.vue')['default']
 +    StudioAiPanel: typeof import('./features/cut/components/studio/StudioAiPanel.vue')['default']
++    StudioExportMenu: typeof import('./features/cut/components/studio/StudioExportMenu.vue')['default']
 +    StudioHeader: typeof import('./features/cut/components/studio/StudioHeader.vue')['default']
 +    StudioMediaPane: typeof import('./features/cut/components/studio/StudioMediaPane.vue')['default']
 +    StudioParamsPane: typeof import('./features/cut/components/studio/StudioParamsPane.vue')['default']
@@ -110,10 +533,41 @@ index be9ae4e..6d52cda 100644
  	});
  
 diff --git a/web/src/features/cut/components/CutSettings.vue b/web/src/features/cut/components/CutSettings.vue
-index b8a936f..1a8d974 100644
+index b8a936f..1328f81 100644
 --- a/web/src/features/cut/components/CutSettings.vue
 +++ b/web/src/features/cut/components/CutSettings.vue
-@@ -73,65 +73,76 @@ async function chooseFolder(): Promise<void> {
+@@ -17,6 +17,7 @@ const {
+ 	duration,
+ 	smart,
+ 	smartChecking = false,
++	smartDisabledReason,
+ 	plan,
+ 	planning = false,
+ 	planError,
+@@ -29,6 +30,7 @@ const {
+ 	duration: number;
+ 	smart?: CheckSmartCutResponse;
+ 	smartChecking?: boolean;
++	smartDisabledReason?: string;
+ 	plan?: PlanCutResponse;
+ 	planning?: boolean;
+ 	planError?: AppError;
+@@ -47,7 +49,13 @@ const emit = defineEmits<{
+ }>();
+ const { t } = useI18n();
+ 
+-const smartSupported = computed(() => smart?.supported ?? false);
++const smartReason = computed(() => {
++	if (smartDisabledReason) {
++		return smartDisabledReason;
++	}
++	return smart && !smart.supported ? t("cut.mode.smartUnsupported", { reason: smart.reason }) : undefined;
++});
++const smartSupported = computed(() => smartReason.value === undefined && (smart?.supported ?? false));
+ const smartSummary = computed(() => {
+ 	if (!plan || state.cutMode !== CutMode.SMART) {
+ 		return undefined;
+@@ -73,97 +81,110 @@ async function chooseFolder(): Promise<void> {
  	}
  }
  const error = ref<AppError>();
@@ -199,7 +653,7 @@ index b8a936f..1a8d974 100644
 +				</span>
  			</label>
 -			<label :class="radio" :title="smart && !smart.supported ? smart.reason : undefined">
-+			<label class="studio-param-row" :title="smart && !smart.supported ? smart.reason : undefined">
++			<label class="studio-param-row" :title="smartReason">
  				<input
  					type="radio"
 -					class="mt-1 accent-accent disabled:opacity-50"
@@ -214,8 +668,10 @@ index b8a936f..1a8d974 100644
 +					<span class="block">{{ t("cut.mode.smart") }}</span>
  					<span class="block text-xs text-muted">{{ t("cut.mode.smartHint") }}</span>
  					<span v-if="smartChecking" class="block text-xs text-muted">{{ t("cut.mode.smartChecking") }}</span>
- 					<span v-else-if="smart && !smart.supported" class="block text-xs text-warning">{{
-@@ -140,30 +151,34 @@ const panel = "flex flex-col gap-2 rounded-md border border-border p-3";
+-					<span v-else-if="smart && !smart.supported" class="block text-xs text-warning">{{
+-						t("cut.mode.smartUnsupported", { reason: smart.reason })
+-					}}</span>
++					<span v-else-if="smartReason" class="block text-xs text-warning">{{ smartReason }}</span>
  					<span v-else-if="smartSummary" class="block text-xs text-text">{{ smartSummary }}</span>
  				</span>
  			</label>
@@ -261,7 +717,7 @@ index b8a936f..1a8d974 100644
  				<div class="flex items-stretch gap-1">
  					<input
  						type="text"
-@@ -185,7 +200,7 @@ const panel = "flex flex-col gap-2 rounded-md border border-border p-3";
+@@ -185,7 +206,7 @@ const panel = "flex flex-col gap-2 rounded-md border border-border p-3";
  					state.export === CutExport.MERGED ? t("cut.export.outputHintMerged") : t("cut.export.outputHintSeparate")
  				}}</span>
  			</label>
@@ -270,7 +726,7 @@ index b8a936f..1a8d974 100644
  				<button
  					type="button"
  					class="rounded-md border border-border px-3 py-1.5 text-sm hover:bg-surface-sunken focus-visible:outline-2 focus-visible:outline-accent"
-@@ -194,14 +209,15 @@ const panel = "flex flex-col gap-2 rounded-md border border-border p-3";
+@@ -194,14 +215,15 @@ const panel = "flex flex-col gap-2 rounded-md border border-border p-3";
  					{{ t("cut.split.open") }}
  				</button>
  			</div>
@@ -291,7 +747,7 @@ index b8a936f..1a8d974 100644
  					<li v-for="segment in plan.segments" :key="segment.number" class="flex flex-wrap gap-x-2">
  						<span class="text-muted">{{ segment.number }}.</span>
  						<span>{{ formatTimecode(segment.cutStartSeconds) }} – {{ formatTimecode(segment.endSeconds) }}</span>
-@@ -210,23 +226,23 @@ const panel = "flex flex-col gap-2 rounded-md border border-border p-3";
+@@ -210,23 +232,23 @@ const panel = "flex flex-col gap-2 rounded-md border border-border p-3";
  						</span>
  					</li>
  				</ul>
@@ -320,7 +776,7 @@ index b8a936f..1a8d974 100644
  			<button
  				type="button"
  				class="rounded-md bg-accent px-4 py-1.5 text-sm text-on-accent focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50"
-@@ -243,3 +259,25 @@ const panel = "flex flex-col gap-2 rounded-md border border-border p-3";
+@@ -243,3 +265,25 @@ const panel = "flex flex-col gap-2 rounded-md border border-border p-3";
  		</p>
  	</div>
  </template>
@@ -422,14 +878,191 @@ index 0000000..cefb2db
 +		</ul>
 +	</div>
 +</template>
+diff --git a/web/src/features/cut/components/studio/StudioExportMenu.vue b/web/src/features/cut/components/studio/StudioExportMenu.vue
+new file mode 100644
+index 0000000..6046582
+--- /dev/null
++++ b/web/src/features/cut/components/studio/StudioExportMenu.vue
+@@ -0,0 +1,170 @@
++<script setup lang="ts">
++import { onBeforeUnmount, ref, watch } from "vue";
++
++import {
++	CODEC_OPTIONS,
++	EXTENSION_OPTIONS,
++	compatibleExtensions,
++	isCompatibleFormat,
++	isReencoding,
++	type ExportFormatSelection
++} from "~/features/cut/lib/exportFormat";
++
++const props = defineProps<{
++	modelValue: ExportFormatSelection;
++	canExport: boolean;
++	submitting: boolean;
++	/** Encoder names reported by the ffmpeg build; empty means unknown (all enabled). */
++	availableEncoders?: readonly string[];
++}>();
++
++const emit = defineEmits<{
++	"update:modelValue": [value: ExportFormatSelection];
++	export: [];
++}>();
++
++const { t } = useI18n();
++const open = ref(false);
++const root = ref<HTMLElement>();
++
++function encoderAvailable(value: string): boolean {
++	if (value === "copy" || !props.availableEncoders || props.availableEncoders.length === 0) {
++		return true;
++	}
++	return props.availableEncoders.includes(value);
++}
++
++function extensionAvailable(extension: string): boolean {
++	return extension === "" || compatibleExtensions(props.modelValue.videoCodec).includes(extension);
++}
++
++function codecAvailable(value: string): boolean {
++	return (
++		encoderAvailable(value) &&
++		(props.modelValue.outputExtension === "" || compatibleExtensions(value).includes(props.modelValue.outputExtension))
++	);
++}
++
++function onCodecChange(value: string): void {
++	emit("update:modelValue", {
++		videoCodec: value,
++		outputExtension: extensionAvailable(props.modelValue.outputExtension) ? props.modelValue.outputExtension : ""
++	});
++}
++
++function onExtensionChange(value: string): void {
++	emit("update:modelValue", {
++		videoCodec: isCompatibleFormat(props.modelValue.videoCodec, value) ? props.modelValue.videoCodec : "copy",
++		outputExtension: value
++	});
++}
++
++function onPointerDown(event: PointerEvent): void {
++	if (open.value && root.value && !root.value.contains(event.target as Node)) {
++		open.value = false;
++	}
++}
++
++function onKeyDown(event: KeyboardEvent): void {
++	if (event.key === "Escape" && open.value) {
++		open.value = false;
++	}
++}
++
++function confirmExport(): void {
++	if (!props.canExport || props.submitting || !isCompatibleFormat(props.modelValue.videoCodec, props.modelValue.outputExtension)) {
++		return;
++	}
++	open.value = false;
++	emit("export");
++}
++
++watch(open, (visible) => {
++	if (visible) {
++		document.addEventListener("pointerdown", onPointerDown);
++		document.addEventListener("keydown", onKeyDown);
++	} else {
++		document.removeEventListener("pointerdown", onPointerDown);
++		document.removeEventListener("keydown", onKeyDown);
++	}
++});
++
++onBeforeUnmount(() => {
++	document.removeEventListener("pointerdown", onPointerDown);
++	document.removeEventListener("keydown", onKeyDown);
++});
++</script>
++
++<template>
++	<div ref="root" class="relative shrink-0">
++		<button
++			type="button"
++			class="studio-btn-accent"
++			:disabled="!canExport || submitting"
++			:aria-expanded="open"
++			aria-haspopup="dialog"
++			@click="open = !open"
++		>
++			<i-ph-export class="size-4" aria-hidden="true" />
++			{{ t("cut.export.start") }}
++			<i-ph-caret-down class="size-3.5" aria-hidden="true" />
++		</button>
++
++		<div v-if="open" class="studio-export-menu" role="dialog" :aria-label="t('cut.export.menuTitle')">
++			<div class="flex items-center gap-2 border-b border-border pb-2">
++				<i-ph-export class="size-4 text-accent" aria-hidden="true" />
++				<span class="text-sm font-semibold">{{ t("cut.export.menuTitle") }}</span>
++				<button type="button" class="studio-icon ml-auto" :aria-label="t('cut.export.cancel')" @click="open = false">
++					<i-ph-x />
++				</button>
++			</div>
++
++			<label class="flex flex-col gap-1">
++				<span class="text-xs font-semibold text-muted">{{ t("cut.export.codec") }}</span>
++				<select
++					class="studio-input w-full"
++					:value="modelValue.videoCodec"
++					@change="onCodecChange(($event.target as HTMLSelectElement).value)"
++				>
++					<option
++						v-for="option in CODEC_OPTIONS"
++						:key="option.value"
++						:value="option.value"
++						:disabled="!codecAvailable(option.value)"
++						:title="!codecAvailable(option.value) ? t('cut.export.incompatible') : undefined"
++					>
++						{{ t(option.label) }}
++					</option>
++				</select>
++			</label>
++
++			<label class="flex flex-col gap-1">
++				<span class="text-xs font-semibold text-muted">{{ t("cut.export.extension") }}</span>
++				<select
++					class="studio-input w-full"
++					:value="modelValue.outputExtension"
++					@change="onExtensionChange(($event.target as HTMLSelectElement).value)"
++				>
++					<option
++						v-for="extension in EXTENSION_OPTIONS"
++						:key="extension"
++						:value="extension"
++						:disabled="!extensionAvailable(extension)"
++						:title="!extensionAvailable(extension) ? t('cut.export.incompatible') : undefined"
++					>
++						{{ extension === "" ? t("cut.export.extensionKeep") : `.${extension}` }}
++					</option>
++				</select>
++			</label>
++
++			<p v-if="isReencoding(modelValue)" class="text-xs text-warning">{{ t("cut.export.reencodeHint") }}</p>
++
++			<div class="flex items-center justify-end gap-2 border-t border-border pt-2">
++				<button type="button" class="studio-btn" @click="open = false">{{ t("cut.export.cancel") }}</button>
++				<button type="button" class="studio-btn-accent" :disabled="!canExport || submitting" @click="confirmExport">
++					{{ t("cut.export.start") }}
++				</button>
++			</div>
++		</div>
++	</div>
++</template>
 diff --git a/web/src/features/cut/components/studio/StudioHeader.vue b/web/src/features/cut/components/studio/StudioHeader.vue
 new file mode 100644
-index 0000000..fad50ef
+index 0000000..789a6ee
 --- /dev/null
 +++ b/web/src/features/cut/components/studio/StudioHeader.vue
-@@ -0,0 +1,43 @@
+@@ -0,0 +1,51 @@
 +<script setup lang="ts">
 +import type { CutStatusKey } from "~/features/cut/composables/useCutProject";
++import type { ExportFormatSelection } from "~/features/cut/lib/exportFormat";
 +
 +defineProps<{
 +	fileId?: string;
@@ -437,10 +1070,13 @@ index 0000000..fad50ef
 +	statusKey: CutStatusKey;
 +	canExport: boolean;
 +	submitting: boolean;
++	format: ExportFormatSelection;
++	availableEncoders?: readonly string[];
 +}>();
 +
 +const emit = defineEmits<{
 +	open: [];
++	"update:format": [value: ExportFormatSelection];
 +	export: [];
 +}>();
 +
@@ -465,10 +1101,14 @@ index 0000000..fad50ef
 +		>
 +			{{ t(`cut.status.${statusKey}`) }}
 +		</span>
-+		<button type="button" class="studio-btn-accent" :disabled="!fileId || submitting || !canExport" @click="emit('export')">
-+			<i-ph-export class="size-4" aria-hidden="true" />
-+			{{ t("cut.export.start") }}
-+		</button>
++		<StudioExportMenu
++			:model-value="format"
++			:can-export="canExport"
++			:submitting="submitting"
++			:available-encoders="availableEncoders"
++			@update:model-value="emit('update:format', $event)"
++			@export="emit('export')"
++		/>
 +	</header>
 +</template>
 diff --git a/web/src/features/cut/components/studio/StudioMediaPane.vue b/web/src/features/cut/components/studio/StudioMediaPane.vue
@@ -574,10 +1214,10 @@ index 0000000..e781533
 +</template>
 diff --git a/web/src/features/cut/components/studio/StudioParamsPane.vue b/web/src/features/cut/components/studio/StudioParamsPane.vue
 new file mode 100644
-index 0000000..d08d22c
+index 0000000..ce4a7f2
 --- /dev/null
 +++ b/web/src/features/cut/components/studio/StudioParamsPane.vue
-@@ -0,0 +1,63 @@
+@@ -0,0 +1,65 @@
 +<script setup lang="ts">
 +import type { AppError } from "~/core/libs/errors";
 +import type { CheckSmartCutResponse, CutExport, CutMode, PlanCutResponse, SegmentMode } from "~/generated/muxmultitool/cut/v1/cut_pb";
@@ -592,6 +1232,7 @@ index 0000000..d08d22c
 +	duration: number;
 +	smart?: CheckSmartCutResponse;
 +	smartChecking?: boolean;
++	smartDisabledReason?: string;
 +	plan?: PlanCutResponse;
 +	planning?: boolean;
 +	planError?: AppError;
@@ -624,6 +1265,7 @@ index 0000000..d08d22c
 +				:duration="props.duration"
 +				:smart="props.smart"
 +				:smart-checking="props.smartChecking"
++				:smart-disabled-reason="props.smartDisabledReason"
 +				:plan="props.plan"
 +				:planning="props.planning"
 +				:plan-error="props.planError"
@@ -1027,26 +1669,28 @@ index 0000000..674e907
 +}
 diff --git a/web/src/features/cut/composables/useCutExport.ts b/web/src/features/cut/composables/useCutExport.ts
 new file mode 100644
-index 0000000..e0df8b8
+index 0000000..fe74af9
 --- /dev/null
 +++ b/web/src/features/cut/composables/useCutExport.ts
-@@ -0,0 +1,48 @@
+@@ -0,0 +1,53 @@
 +import type { Client } from "@connectrpc/connect";
 +import { computed, type MaybeRefOrGetter, ref, toValue } from "vue";
 +
 +import { type AppError, toAppError } from "~/core/libs/errors";
 +import { toCutOperation } from "~/features/cut/lib/export";
++import type { ExportFormatSelection } from "~/features/cut/lib/exportFormat";
 +import type { EditorState } from "~/features/cut/lib/segments";
 +import { JobsService } from "~/generated/muxmultitool/jobs/v1/jobs_pb";
 +
 +/**
-+ * Export submission: submits the current editor state and output path as a cut job and exposes
-+ * the submission state for the header and settings column.
++ * Export submission: submits the current editor state, output path and chosen encoding format as a
++ * cut job and exposes the submission state for the header and settings column.
 + */
 +export function useCutExport(options: {
 +	fileId: MaybeRefOrGetter<string | undefined>;
 +	state: MaybeRefOrGetter<EditorState>;
 +	output: MaybeRefOrGetter<string>;
++	format: MaybeRefOrGetter<ExportFormatSelection>;
 +	planReady: MaybeRefOrGetter<boolean>;
 +	jobsClient: Client<typeof JobsService>;
 +}) {
@@ -1065,7 +1709,10 @@ index 0000000..e0df8b8
 +		submitting.value = true;
 +		try {
 +			const response = await options.jobsClient.submitJob({
-+				operation: { case: "cut", value: toCutOperation(fileId, toValue(options.state), toValue(options.output)) }
++				operation: {
++					case: "cut",
++					value: toCutOperation(fileId, toValue(options.state), toValue(options.output), toValue(options.format))
++				}
 +			});
 +			if (response.job) {
 +				submitted.value = { id: response.job.id, name: response.job.name };
@@ -1135,6 +1782,43 @@ index 0000000..6e03d4d
 +		timelineError: computed(() => keyframes.error.value ?? thumbnails.error.value ?? waveform.error.value)
 +	};
 +}
+diff --git a/web/src/features/cut/composables/useCutPlan.ts b/web/src/features/cut/composables/useCutPlan.ts
+index d799f0a..e2cc48e 100644
+--- a/web/src/features/cut/composables/useCutPlan.ts
++++ b/web/src/features/cut/composables/useCutPlan.ts
+@@ -6,17 +6,20 @@ import { useRpcClient } from "~/core/libs/rpc";
+ import { CutService, type PlanCutRequest } from "~/generated/muxmultitool/cut/v1/cut_pb";
+ 
+ import { canExport, toCutOperation } from "../lib/export";
++import type { ExportFormatSelection } from "../lib/exportFormat";
+ import type { EditorState } from "../lib/segments";
+ 
+ /**
+- * Runs `PlanCut` whenever the segments, the modes or the output change (after a short pause), so the
+- * panel always shows where the cuts land, the outputs and the command a submit would run, and the
+- * reason when the plan is refused (a smart cut of an unsupported file, an existing output, ...).
++ * Runs `PlanCut` whenever the segments, the modes, the output or the export format change (after a
++ * short pause), so the panel always shows where the cuts land, the outputs and the command a submit
++ * would run, and the reason when the plan is refused (a smart cut of an unsupported file, an
++ * existing output, ...).
+  */
+ export function useCutPlan(
+ 	fileId: MaybeRefOrGetter<string | undefined>,
+ 	state: MaybeRefOrGetter<EditorState>,
+ 	output: MaybeRefOrGetter<string>,
++	format: MaybeRefOrGetter<ExportFormatSelection>,
+ 	client: Client<typeof CutService> = useRpcClient(CutService),
+ 	delayMs = 250
+ ) {
+@@ -24,7 +27,7 @@ export function useCutPlan(
+ 		const id = toValue(fileId);
+ 		const current = toValue(state);
+ 		const target = toValue(output);
+-		return id && canExport(current, target) ? { operation: toCutOperation(id, current, target) } : undefined;
++		return id && canExport(current, target) ? { operation: toCutOperation(id, current, target, toValue(format)) } : undefined;
+ 	});
+ 	const { result, pending, error, refresh } = useDebouncedCall(request, (value, signal) => client.planCut(value, { signal }), delayMs);
+ 
 diff --git a/web/src/features/cut/composables/useCutProject.ts b/web/src/features/cut/composables/useCutProject.ts
 index 268f9bf..613fd6c 100644
 --- a/web/src/features/cut/composables/useCutProject.ts
@@ -1149,12 +1833,215 @@ index 268f9bf..613fd6c 100644
  /**
   * The project of the open file: its segments and modes, saved on the server after every change with
   * undo and redo (`CutService` project methods). A change is applied here at once and saved behind the
+diff --git a/web/src/features/cut/lib/export.test.ts b/web/src/features/cut/lib/export.test.ts
+index 23642ed..09f23a8 100644
+--- a/web/src/features/cut/lib/export.test.ts
++++ b/web/src/features/cut/lib/export.test.ts
+@@ -27,6 +27,17 @@ describe("cut export", () => {
+ 		expect(operation.segmentMode).toBe(SegmentMode.REMOVE);
+ 		expect(operation.cutMode).toBe(CutMode.NORMAL);
+ 		expect(operation.export).toBe(CutExport.MERGED);
++		expect(operation.videoCodec).toBe("copy");
++		expect(operation.outputExtension).toBe("");
++	});
++
++	it("passes the chosen encoding format and output extension", () => {
++		const operation = toCutOperation("/media/a.mkv", state, "/media/out.mp4", {
++			videoCodec: "libx264",
++			outputExtension: "mp4"
++		});
++		expect(operation.videoCodec).toBe("libx264");
++		expect(operation.outputExtension).toBe("mp4");
+ 	});
+ 
+ 	it("needs segments and an output", () => {
+diff --git a/web/src/features/cut/lib/export.ts b/web/src/features/cut/lib/export.ts
+index 5310cd9..668ed56 100644
+--- a/web/src/features/cut/lib/export.ts
++++ b/web/src/features/cut/lib/export.ts
+@@ -3,17 +3,20 @@ import { create } from "@bufbuild/protobuf";
+ import { extensionOf, stem } from "~/core/libs/fileNames";
+ import { CutExport, type CutOperation, CutOperationSchema } from "~/generated/muxmultitool/cut/v1/cut_pb";
+ 
++import type { ExportFormatSelection } from "./exportFormat";
+ import type { EditorState } from "./segments";
+ 
+ /** The operation `PlanCut` and `SubmitJob` both take. */
+-export function toCutOperation(input: string, state: EditorState, output: string): CutOperation {
++export function toCutOperation(input: string, state: EditorState, output: string, format?: ExportFormatSelection): CutOperation {
+ 	return create(CutOperationSchema, {
+ 		input,
+ 		segments: state.segments.map((segment) => ({ startSeconds: segment.start, endSeconds: segment.end })),
+ 		segmentMode: state.segmentMode,
+ 		cutMode: state.cutMode,
+ 		export: state.export,
+-		output: output.trim()
++		output: output.trim(),
++		videoCodec: format?.videoCodec ?? "copy",
++		outputExtension: format?.outputExtension ?? ""
+ 	});
+ }
+ 
+diff --git a/web/src/features/cut/lib/exportFormat.test.ts b/web/src/features/cut/lib/exportFormat.test.ts
+new file mode 100644
+index 0000000..9501560
+--- /dev/null
++++ b/web/src/features/cut/lib/exportFormat.test.ts
+@@ -0,0 +1,53 @@
++import { describe, expect, it } from "vitest";
++
++import {
++	CODEC_OPTIONS,
++	DEFAULT_EXPORT_FORMAT,
++	EXTENSION_OPTIONS,
++	compatibleExtensions,
++	isCompatibleFormat,
++	isReencoding,
++	normalizeExportFormat
++} from "./exportFormat";
++
++describe("cut export format", () => {
++	it("defaults to stream copy and the source extension", () => {
++		expect(DEFAULT_EXPORT_FORMAT).toEqual({ videoCodec: "copy", outputExtension: "" });
++		expect(isReencoding(DEFAULT_EXPORT_FORMAT)).toBe(false);
++		expect(isCompatibleFormat("copy", "")).toBe(true);
++	});
++
++	it("keeps every offered extension in sync with the codec list", () => {
++		const offered = new Set(EXTENSION_OPTIONS.filter((ext) => ext !== ""));
++		for (const option of CODEC_OPTIONS) {
++			for (const ext of option.extensions) {
++				expect(offered.has(ext), `${option.value} -> ${ext}`).toBe(true);
++			}
++		}
++	});
++
++	it("rejects incompatible codec and container combinations", () => {
++		expect(isCompatibleFormat("libx264", "mp4")).toBe(true);
++		expect(isCompatibleFormat("libx264", "webm")).toBe(false);
++		expect(isCompatibleFormat("libvpx-vp9", "webm")).toBe(true);
++		expect(isCompatibleFormat("libvpx-vp9", "flv")).toBe(false);
++		expect(isCompatibleFormat("libx265", "ts")).toBe(true);
++		expect(isCompatibleFormat("libx265", "flv")).toBe(false);
++		expect(compatibleExtensions("libsvtav1")).toEqual(["mp4", "mkv", "webm"]);
++	});
++
++	it("normalizes unknown codecs and incompatible selections", () => {
++		expect(normalizeExportFormat({ videoCodec: "unknown", outputExtension: "mp4" })).toEqual({
++			videoCodec: "copy",
++			outputExtension: "mp4"
++		});
++		expect(normalizeExportFormat({ videoCodec: "libx264", outputExtension: "webm" })).toEqual({
++			videoCodec: "libx264",
++			outputExtension: ""
++		});
++		expect(normalizeExportFormat({ videoCodec: "libx265", outputExtension: "ts" })).toEqual({
++			videoCodec: "libx265",
++			outputExtension: "ts"
++		});
++	});
++});
+diff --git a/web/src/features/cut/lib/exportFormat.ts b/web/src/features/cut/lib/exportFormat.ts
+new file mode 100644
+index 0000000..7120806
+--- /dev/null
++++ b/web/src/features/cut/lib/exportFormat.ts
+@@ -0,0 +1,89 @@
++/** Encoding format and container extension offered by the export menu. */
++export interface ExportFormatSelection {
++	/** ffmpeg video encoder, or "copy" to keep the source codec. */
++	videoCodec: string;
++	/** Target extension without a dot, or "" to keep the output/source extension. */
++	outputExtension: string;
++}
++
++export const DEFAULT_EXPORT_FORMAT: ExportFormatSelection = {
++	videoCodec: "copy",
++	outputExtension: ""
++};
++
++export interface CodecOption {
++	value: string;
++	label: string;
++	extensions: readonly string[];
++}
++
++/** Mirrors `CODEC_EXTENSIONS` in crates/server/src/cut.rs. */
++export const CODEC_OPTIONS: readonly CodecOption[] = [
++	{
++		value: "copy",
++		label: "cut.export.codecCopy",
++		extensions: ["mp4", "mkv", "mov", "webm", "flv", "ts", "avi"]
++	},
++	{
++		value: "libx264",
++		label: "cut.export.codecH264",
++		extensions: ["mp4", "mkv", "mov", "flv", "ts", "avi"]
++	},
++	{
++		value: "libx265",
++		label: "cut.export.codecH265",
++		extensions: ["mp4", "mkv", "mov", "ts"]
++	},
++	{
++		value: "libvpx-vp9",
++		label: "cut.export.codecVp9",
++		extensions: ["webm", "mkv"]
++	},
++	{
++		value: "libsvtav1",
++		label: "cut.export.codecSvtAv1",
++		extensions: ["mp4", "mkv", "webm"]
++	},
++	{
++		value: "libaom-av1",
++		label: "cut.export.codecAomAv1",
++		extensions: ["mp4", "mkv", "webm"]
++	}
++];
++
++/** Mirrors `OUTPUT_EXTENSIONS` in crates/server/src/cut.rs. */
++export const EXTENSION_OPTIONS: readonly string[] = ["", "mp4", "mkv", "mov", "webm", "flv", "ts", "avi"];
++
++export function codecOption(value: string): CodecOption | undefined {
++	return CODEC_OPTIONS.find((option) => option.value === value);
++}
++
++export function compatibleExtensions(codec: string): readonly string[] {
++	return codecOption(codec)?.extensions ?? [];
++}
++
++/** "" means "keep the output/source extension" and is always allowed. */
++export function isCompatibleFormat(codec: string, extension: string): boolean {
++	if (!extension) {
++		return true;
++	}
++	return compatibleExtensions(codec).includes(extension);
++}
++
++/** Whether the selection re-encodes video instead of copying streams. */
++export function isReencoding(format: ExportFormatSelection): boolean {
++	return format.videoCodec !== "copy" && format.videoCodec !== "";
++}
++
++/**
++ * Keeps the two selections compatible when either side changes: an
++ * incompatible extension falls back to "keep", an incompatible codec falls
++ * back to "copy".
++ */
++export function normalizeExportFormat(format: ExportFormatSelection): ExportFormatSelection {
++	const codec = codecOption(format.videoCodec)?.value ?? "copy";
++	const extension = EXTENSION_OPTIONS.includes(format.outputExtension) ? format.outputExtension : "";
++	return isCompatibleFormat(codec, extension)
++		? { videoCodec: codec, outputExtension: extension }
++		: { videoCodec: codec, outputExtension: "" };
++}
 diff --git a/web/src/features/cut/styles/studio.css b/web/src/features/cut/styles/studio.css
 new file mode 100644
-index 0000000..048e0dd
+index 0000000..3d79266
 --- /dev/null
 +++ b/web/src/features/cut/styles/studio.css
-@@ -0,0 +1,131 @@
+@@ -0,0 +1,148 @@
 +/*
 + * Shared studio design tokens and control classes for the cut workspace.
 + * The workspace follows the app's active light/dark theme; every surface, border,
@@ -1286,6 +2173,23 @@ index 0000000..048e0dd
 +	border-color: var(--mmt-accent);
 +	background: var(--mmt-accent-surface);
 +}
++
++.studio-export-menu {
++	position: absolute;
++	right: 0;
++	top: calc(100% + 0.35rem);
++	z-index: 50;
++	display: flex;
++	width: 17rem;
++	flex-direction: column;
++	gap: 0.625rem;
++	border-radius: 8px;
++	border: 1px solid var(--mmt-border);
++	padding: 0.75rem;
++	background: var(--mmt-surface-raised);
++	color: var(--mmt-text);
++	box-shadow: 0 10px 30px var(--mmt-overlay);
++}
 diff --git a/web/src/features/player/components/PlayerView.vue b/web/src/features/player/components/PlayerView.vue
 index 1c352c4..97d35fa 100644
 --- a/web/src/features/player/components/PlayerView.vue
@@ -1413,10 +2317,10 @@ index 1c352c4..97d35fa 100644
  	color: #fff;
  	background: rgb(0 0 0 / 0.4);
 diff --git a/web/src/pages/cut.vue b/web/src/pages/cut.vue
-index f96d258..98428b2 100644
+index f96d258..b8416c9 100644
 --- a/web/src/pages/cut.vue
 +++ b/web/src/pages/cut.vue
-@@ -1,16 +1,19 @@
+@@ -1,16 +1,20 @@
  <script setup lang="ts">
 -import { type AppError, toAppError } from "~/core/libs/errors";
 -import { findAiHighlights, type AiHighlight, type AiModelSettings } from "~/features/cut/lib/aiClip";
@@ -1441,10 +2345,11 @@ index f96d258..98428b2 100644
 -import { defaultOutput, isDefaultOutput, toCutOperation } from "~/features/cut/lib/export";
 +import { useCutPlan } from "~/features/cut/composables/useCutPlan";
 +import { defaultOutput, isDefaultOutput } from "~/features/cut/lib/export";
++import { DEFAULT_EXPORT_FORMAT, isReencoding, normalizeExportFormat, type ExportFormatSelection } from "~/features/cut/lib/exportFormat";
  import {
  	addSegment,
  	type EditorState,
-@@ -22,23 +25,19 @@ import {
+@@ -22,21 +26,18 @@ import {
  	sortSegments
  } from "~/features/cut/lib/segments";
  import { type TimelineAction, timelineShortcutAction } from "~/features/cut/lib/shortcuts";
@@ -1470,11 +2375,9 @@ index f96d258..98428b2 100644
 + * modules, and handles keyboard shortcuts. Every edit goes to the project on the server
 + * (undo/redo there too), and Export submits a cut job.
   */
--const { t } = useI18n();
+ const { t } = useI18n();
  const route = useRoute();
- const router = useRouter();
- const picker = useFilePicker();
-@@ -47,37 +46,32 @@ const jobsClient = useRpcClient(JobsService);
+@@ -47,37 +48,32 @@ const jobsClient = useRpcClient(JobsService);
  const systemClient = useRpcClient(SystemService);
  
  const fileId = computed(() => (typeof route.query.file === "string" && route.query.file !== "" ? route.query.file : undefined));
@@ -1530,8 +2433,35 @@ index f96d258..98428b2 100644
  
  // The project: segments and modes, saved on the server with undo and redo
  const project = useCutProject(fileId);
-@@ -95,7 +89,7 @@ const smart = useSmartCut(fileId);
- const plan = useCutPlan(fileId, state, output);
+@@ -92,10 +88,33 @@ watch(
+ 	}
+ );
+ const smart = useSmartCut(fileId);
+-const plan = useCutPlan(fileId, state, output);
++const exportFormat = ref<ExportFormatSelection>({ ...DEFAULT_EXPORT_FORMAT });
++const availableEncoders = ref<string[]>();
++void systemClient
++	.getCapabilities({})
++	.then((response) => {
++		availableEncoders.value = response.capabilities?.encoders.map((encoder) => encoder.name) ?? [];
++	})
++	.catch(() => {
++		// If capabilities cannot be read, keep the options enabled and let the server validate on plan/submit.
++	});
++const smartDisabledReason = computed(() => {
++	const unsupported = smart.check.value && !smart.check.value.supported ? smart.check.value.reason : undefined;
++	if (unsupported) {
++		return unsupported;
++	}
++	return isReencoding(exportFormat.value) ? t("cut.export.smartDisabledReencode") : undefined;
++});
++function updateExportFormat(value: ExportFormatSelection): void {
++	exportFormat.value = normalizeExportFormat(value);
++	if (isReencoding(exportFormat.value) && state.value.cutMode === CutMode.SMART) {
++		commit({ cutMode: CutMode.KEYFRAME });
++	}
++}
++const plan = useCutPlan(fileId, state, output, exportFormat);
  const minLength = computed(() => (frameRate.value ? 1 / frameRate.value : undefined));
  const selected = computed(() => state.value.segments.find((segment) => segment.id === selectedId.value));
 -const statusKey = computed(() => {
@@ -1539,7 +2469,7 @@ index f96d258..98428b2 100644
  	if (project.status.value === "saved" && project.sourceStatus.value === SourceStatus.MISSING) {
  		return "missing";
  	}
-@@ -169,70 +163,28 @@ function applySplit(parts: ReadonlyArray<{ start: number; end: number }>): void
+@@ -169,70 +188,29 @@ function applySplit(parts: ReadonlyArray<{ start: number; end: number }>): void
  	selectedId.value = undefined;
  }
  function seek(seconds: number): void {
@@ -1621,13 +2551,14 @@ index f96d258..98428b2 100644
 +	fileId,
 +	state,
 +	output,
++	format: exportFormat,
 +	planReady: computed(() => plan.plan.value !== undefined && !plan.planning.value && !plan.error.value),
 +	jobsClient
 +});
  
  function run(action: TimelineAction): void {
  	switch (action) {
-@@ -275,41 +227,19 @@ useEventListener(window, "keydown", (event) => {
+@@ -275,41 +253,19 @@ useEventListener(window, "keydown", (event) => {
  	}
  });
  
@@ -1674,7 +2605,7 @@ index f96d258..98428b2 100644
  	}
  }
  watch(fileId, () => {
-@@ -317,187 +247,118 @@ watch(fileId, () => {
+@@ -317,187 +273,122 @@ watch(fileId, () => {
  	currentTime.value = 0;
  	range.value = {};
  	output.value = "";
@@ -1720,7 +2651,10 @@ index f96d258..98428b2 100644
 +			:status-key="statusKey"
 +			:can-export="cutExport.canExportTop.value"
 +			:submitting="cutExport.submitting.value"
++			:format="exportFormat"
++			:available-encoders="availableEncoders"
 +			@open="openFile"
++			@update:format="updateExportFormat"
 +			@export="cutExport.exportCut"
 +		/>
 +
@@ -1876,6 +2810,7 @@ index f96d258..98428b2 100644
 +						:duration="duration"
 +						:smart="smart.check.value"
 +						:smart-checking="smart.checking.value"
++						:smart-disabled-reason="smartDisabledReason"
 +						:plan="plan.plan.value"
 +						:planning="plan.planning.value"
 +						:plan-error="plan.error.value"
