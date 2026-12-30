@@ -333,6 +333,22 @@ index b8a936f..1a8d974 100644
 +	background: var(--mmt-surface-raised);
 +}
 +</style>
+diff --git a/web/src/features/cut/components/CutTimeline.vue b/web/src/features/cut/components/CutTimeline.vue
+index 51e6cb4..cc0693d 100644
+--- a/web/src/features/cut/components/CutTimeline.vue
++++ b/web/src/features/cut/components/CutTimeline.vue
+@@ -606,9 +606,9 @@ defineExpose({ zoomIn, zoomOut, zoomFit, zoomToSegment });
+ </template>
+ 
+ <style scoped>
+-/* Thumbnails sit on black like the player's stage */
++/* Thumbnail lane follows the active theme instead of forcing a black strip in light mode */
+ .thumbs {
+-	background: #000;
++	background: var(--mmt-surface-sunken);
+ }
+ .segment-keep {
+ 	background: color-mix(in srgb, var(--mmt-accent) 25%, transparent);
 diff --git a/web/src/features/player/components/PlayerView.vue b/web/src/features/player/components/PlayerView.vue
 index 1c352c4..97d35fa 100644
 --- a/web/src/features/player/components/PlayerView.vue
@@ -460,7 +476,7 @@ index 1c352c4..97d35fa 100644
  	color: #fff;
  	background: rgb(0 0 0 / 0.4);
 diff --git a/web/src/pages/cut.vue b/web/src/pages/cut.vue
-index f96d258..9d34c85 100644
+index f96d258..e076cfe 100644
 --- a/web/src/pages/cut.vue
 +++ b/web/src/pages/cut.vue
 @@ -206,8 +206,7 @@ async function runAiHighlights(): Promise<void> {
@@ -503,7 +519,7 @@ index f96d258..9d34c85 100644
  		// The query carries the entry id, the only form the services accept; a file that is gone gives no entry
  		const [entry] = file ? await entriesForPicked(filesClient, picker.mode, [file]) : [];
  		if (entry) {
-@@ -321,183 +324,436 @@ watch(fileId, () => {
+@@ -321,183 +324,408 @@ watch(fileId, () => {
  	error.value = undefined;
  });
  
@@ -655,7 +671,7 @@ index f96d258..9d34c85 100644
 -			<ErrorPanel v-else-if="waveform.error.value" :error="waveform.error.value" class="max-w-prose" />
 +			<!-- Right region: media / parameters on top, timeline below -->
 +			<div class="flex min-w-0 flex-1 flex-col">
-+				<div class="flex min-h-0 flex-[3] border-b border-border">
++				<div class="flex min-h-0 flex-1 border-b border-border">
 +					<!-- Centre: the media column, tabs over content like the editor's material panel -->
 +					<div class="flex min-w-0 flex-[1.35] flex-col border-r border-border">
 +						<div class="flex h-10 shrink-0 items-center gap-1 border-b border-border px-2">
@@ -783,8 +799,8 @@ index f96d258..9d34c85 100644
 +					</div>
 +				</div>
 +
-+				<!-- Bottom: the timeline track well -->
-+				<div class="flex min-h-[200px] flex-[2] flex-col">
++				<!-- Bottom: the timeline track well; height follows the fixed lane stack, no empty well -->
++				<div class="flex shrink-0 flex-col">
 +					<div class="flex h-10 shrink-0 items-center gap-1 border-b border-border px-2">
 +						<ShellTooltip :text="t('cut.actions.addHint')">
 +							<button type="button" class="studio-icon" :disabled="!fileId || !(duration > 0)" @click="run('addSegment')">
@@ -936,40 +952,12 @@ index f96d258..9d34c85 100644
 +
 +<style scoped>
 +/*
-+ * The cut screen is an editing bay: it keeps a dark, dense surface of its own so the picture is the
-+ * brightest thing on screen, the way desktop editors do. The tokens are re-declared here (both --mmt-*
-+ * and the --color-* they map to) so every child component follows without a theme switch.
++ * The cut screen follows the app's active light/dark theme instead of forcing its own palette.
++ * Every surface, border, control and timeline lane therefore switches together with the shell.
 + */
 +.cut-studio {
-+	color-scheme: dark;
-+	--mmt-surface: #232326;
-+	--mmt-surface-raised: #2b2b2f;
-+	--mmt-surface-sunken: #1c1c1f;
-+	--mmt-text: #e8e8ea;
-+	--mmt-muted: #98989e;
-+	--mmt-border: #39393e;
-+	--mmt-accent: #2db6f0;
-+	--mmt-on-accent: #06222e;
-+	--mmt-accent-surface: #143846;
-+	--mmt-danger: #f87171;
-+	--mmt-danger-surface: #3a1d1d;
-+	--mmt-success: #4ade80;
-+	--mmt-warning: #fbbf24;
-+	--mmt-overlay: #000000b3;
-+	--color-surface: var(--mmt-surface);
-+	--color-surface-raised: var(--mmt-surface-raised);
-+	--color-surface-sunken: var(--mmt-surface-sunken);
-+	--color-text: var(--mmt-text);
-+	--color-muted: var(--mmt-muted);
-+	--color-border: var(--mmt-border);
-+	--color-accent: var(--mmt-accent);
-+	--color-on-accent: var(--mmt-on-accent);
-+	--color-accent-surface: var(--mmt-accent-surface);
-+	--color-danger: var(--mmt-danger);
-+	--color-danger-surface: var(--mmt-danger-surface);
-+	--color-success: var(--mmt-success);
-+	--color-warning: var(--mmt-warning);
-+	--color-overlay: var(--mmt-overlay);
++	background: var(--mmt-surface);
++	color: var(--mmt-text);
 +	font-family: "Segoe UI", system-ui, sans-serif;
 +	font-size: 13px;
 +}
