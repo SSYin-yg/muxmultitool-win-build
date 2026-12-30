@@ -108,7 +108,7 @@ index ff0bd7c..b3698d2 100644
  	fn seconds_are_compact() {
  		assert_eq!(secs(3.05), "3.05");
 diff --git a/crates/core/src/cut/mod.rs b/crates/core/src/cut/mod.rs
-index a76e212..ff21a73 100644
+index a76e212..4eeb537 100644
 --- a/crates/core/src/cut/mod.rs
 +++ b/crates/core/src/cut/mod.rs
 @@ -207,6 +207,12 @@ pub struct Request {
@@ -171,7 +171,7 @@ index a76e212..ff21a73 100644
 +	}
  	let has_extension = template.extension().is_some();
 -	let mut path = template.to_path_buf();
-+	let mut path = template;
++	let mut path = template.clone();
  	if export == Export::SeparateFiles {
  		let name = template
  			.file_name()
@@ -267,7 +267,7 @@ index e6b3c09..1f46873 100644
  
  message PlanCutRequest {
 diff --git a/crates/server/src/cut.rs b/crates/server/src/cut.rs
-index 4c44b78..f146392 100644
+index 4c44b78..cfda257 100644
 --- a/crates/server/src/cut.rs
 +++ b/crates/server/src/cut.rs
 @@ -315,6 +315,7 @@ impl Jobs {
@@ -337,7 +337,7 @@ index 4c44b78..f146392 100644
 +		)));
 +	}
 +	if let Some(codec) = &codec {
-+		let Some((_, allowed)) = CODEC_EXTENSIONS.iter().find(|(name, _)| *name == codec) else {
++		let Some((_, allowed)) = CODEC_EXTENSIONS.iter().find(|(name, _)| *name == codec.as_str()) else {
 +			return Err(ConnectError::invalid_argument(format!(
 +				"unsupported video codec \"{codec}\"; choose copy, {}",
 +				CODEC_EXTENSIONS
