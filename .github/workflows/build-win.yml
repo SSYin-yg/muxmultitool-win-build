@@ -56,7 +56,7 @@ jobs:
         shell: bash
         run: |
           git apply --ignore-whitespace .zh-assets/ai-clip.patch
-          git apply --ignore-whitespace .zh-assets/studio-layout.patch
+          git apply --ignore-whitespace .zh-assets/cut-export-format.proto.patch
       - name: Generate Rust and TypeScript code
         run: buf generate
         working-directory: crates/proto

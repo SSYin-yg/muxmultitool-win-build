@@ -1,0 +1,21 @@
+diff --git a/crates/proto/proto/muxmultitool/cut/v1/cut.proto b/crates/proto/proto/muxmultitool/cut/v1/cut.proto
+index e6b3c09..1f46873 100644
+--- a/crates/proto/proto/muxmultitool/cut/v1/cut.proto
++++ b/crates/proto/proto/muxmultitool/cut/v1/cut.proto
+@@ -233,6 +233,16 @@ message CutOperation {
+   // without an extension takes the input's, so the container stays the
+   // same. Outputs must be inside a media root and must not exist yet.
+   string output = 6;
++  // video_codec is the ffmpeg encoder for the video stream, e.g. "libx264",
++  // "libx265", "libvpx-vp9", "libsvtav1" or "libaom-av1". Empty or "copy"
++  // keeps the source's codec and copies every stream (the original lossless
++  // behaviour). Choosing an encoder re-encodes video only; other streams
++  // stay copied. Not supported with CUT_MODE_SMART.
++  string video_codec = 7;
++  // output_extension is the container extension for the output files,
++  // without a dot, e.g. "mp4", "mkv", "webm". Empty keeps the extension
++  // of `output` or, when it has none, the source's extension.
++  string output_extension = 8;
+ }
+ 
+ message PlanCutRequest {
